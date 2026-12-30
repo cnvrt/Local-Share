@@ -9,8 +9,13 @@ import {
   transferOfferSchema,
   transferRejectSchema,
   transferRetrySchema,
+  walkieAudioChunkSchema,
+  walkieJoinSchema,
+  walkiePttStartSchema,
+  walkiePttStopSchema,
   webrtcSignalSchema,
 } from '@/lib/validation/schemas';
+import type { WalkieChannel, WalkieMember, WalkieSpeakerState } from '@/types';
 import type { DeviceRegistry } from '../discovery/deviceRegistry';
 import { isLanAddress } from '../middleware/lanGuard';
 import type { SlidingWindowRateLimiter } from '../middleware/rateLimit';
@@ -33,6 +38,37 @@ export function attachSocketServer(params: {
   });
 
   params.transferManager.attachSocketServer(io);
+
+  // Walkie-Talkie in-memory channel membership & floor lock
+  const walkieChannels = new Map<WalkieChannel, Set<string>>();
+  const deviceWalkieChannel = new Map<string, WalkieChannel>();
+  const walkieSpeakers = new Map<WalkieChannel, WalkieSpeakerState>();
+
+  const buildChannelMembers = (channel: WalkieChannel): WalkieMember[] => {
+    const ids = walkieChannels.get(channel);
+    if (!ids) return [];
+    const list: WalkieMember[] = [];
+    for (const id of ids) {
+      const dev = params.registry.getDevice(id);
+      if (dev) list.push({ id: dev.id, name: dev.name, type: dev.type });
+    }
+    return list;
+  };
+
+  const broadcastWalkieState = (channel: WalkieChannel) => {
+    const ids = walkieChannels.get(channel);
+    if (!ids) return;
+    const state = {
+      channel,
+      members: buildChannelMembers(channel),
+      activeSpeaker: walkieSpeakers.get(channel) ?? null,
+    };
+    for (const id of ids) {
+      for (const sid of params.registry.getSocketIds(id)) {
+        io.to(sid).emit('walkie:channel-state', state);
+      }
+    }
+  };
 
   io.use((socket, next) => {
     const remoteIp = socket.handshake.address;
@@ -239,9 +275,157 @@ export function attachSocketServer(params: {
       });
     }
 
+    // Walkie-Talkie real-time push-to-talk signaling & PCM relay
+    socket.on('walkie:join', (raw, ack?: (resp: unknown) => void) => {
+      const dev = params.registry.getDeviceBySocketId(socket.id);
+      if (!dev) {
+        ack?.({ ok: false, error: 'Device not registered.' });
+        return;
+      }
+      const parsed = walkieJoinSchema.safeParse(raw);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Invalid channel.' });
+        return;
+      }
+
+      const nextChannel = parsed.data.channel;
+      const prevChannel = deviceWalkieChannel.get(dev.id);
+      if (prevChannel && prevChannel !== nextChannel) {
+        walkieChannels.get(prevChannel)?.delete(dev.id);
+        const prevSpeaker = walkieSpeakers.get(prevChannel);
+        if (prevSpeaker?.deviceId === dev.id) {
+          walkieSpeakers.delete(prevChannel);
+        }
+        broadcastWalkieState(prevChannel);
+      }
+
+      let membersSet = walkieChannels.get(nextChannel);
+      if (!membersSet) {
+        membersSet = new Set();
+        walkieChannels.set(nextChannel, membersSet);
+      }
+      membersSet.add(dev.id);
+      deviceWalkieChannel.set(dev.id, nextChannel);
+
+      broadcastWalkieState(nextChannel);
+      ack?.({
+        ok: true,
+        channel: nextChannel,
+        members: buildChannelMembers(nextChannel),
+        activeSpeaker: walkieSpeakers.get(nextChannel) ?? null,
+      });
+    });
+
+    socket.on('walkie:ptt-start', (raw, ack?: (resp: unknown) => void) => {
+      const dev = params.registry.getDeviceBySocketId(socket.id);
+      if (!dev) {
+        ack?.({ ok: false, error: 'Device not registered.' });
+        return;
+      }
+      const parsed = walkiePttStartSchema.safeParse(raw);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Invalid PTT payload.' });
+        return;
+      }
+
+      const channel = parsed.data.channel;
+      const existing = walkieSpeakers.get(channel);
+      if (
+        existing &&
+        existing.deviceId !== dev.id &&
+        Date.now() - existing.startedAt < 30_000
+      ) {
+        ack?.({
+          ok: false,
+          error: `${existing.deviceName} is currently speaking on ${channel.toUpperCase()}.`,
+        });
+        return;
+      }
+
+      const speaker: WalkieSpeakerState = {
+        deviceId: dev.id,
+        deviceName: dev.name,
+        channel,
+        targetDeviceId: parsed.data.targetDeviceId ?? null,
+        startedAt: Date.now(),
+      };
+      walkieSpeakers.set(channel, speaker);
+
+      const ids = walkieChannels.get(channel) ?? new Set<string>();
+      for (const id of ids) {
+        if (speaker.targetDeviceId && id !== speaker.targetDeviceId && id !== dev.id) {
+          continue;
+        }
+        for (const sid of params.registry.getSocketIds(id)) {
+          io.to(sid).emit('walkie:speaker', { channel, speaker });
+        }
+      }
+      ack?.({ ok: true, speaker });
+    });
+
+    socket.on('walkie:audio-chunk', (raw) => {
+      const dev = params.registry.getDeviceBySocketId(socket.id);
+      if (!dev) return;
+      const parsed = walkieAudioChunkSchema.safeParse(raw);
+      if (!parsed.success) return;
+
+      const { channel, targetDeviceId, pcmBase64, sampleRate } = parsed.data;
+      const currentSpeaker = walkieSpeakers.get(channel);
+      if (currentSpeaker && currentSpeaker.deviceId !== dev.id) return;
+
+      const ids = walkieChannels.get(channel);
+      if (!ids) return;
+
+      const payload = {
+        fromDeviceId: dev.id,
+        fromDeviceName: dev.name,
+        channel,
+        pcmBase64,
+        sampleRate,
+      };
+
+      for (const id of ids) {
+        if (id === dev.id) continue;
+        if (targetDeviceId && id !== targetDeviceId) continue;
+        for (const sid of params.registry.getSocketIds(id)) {
+          io.to(sid).emit('walkie:audio-chunk', payload);
+        }
+      }
+    });
+
+    socket.on('walkie:ptt-stop', (raw) => {
+      const dev = params.registry.getDeviceBySocketId(socket.id);
+      if (!dev) return;
+      const parsed = walkiePttStopSchema.safeParse(raw);
+      if (!parsed.success) return;
+
+      const channel = parsed.data.channel;
+      const currentSpeaker = walkieSpeakers.get(channel);
+      if (currentSpeaker && currentSpeaker.deviceId === dev.id) {
+        walkieSpeakers.delete(channel);
+        const ids = walkieChannels.get(channel) ?? new Set<string>();
+        for (const id of ids) {
+          for (const sid of params.registry.getSocketIds(id)) {
+            io.to(sid).emit('walkie:speaker', { channel, speaker: null });
+          }
+        }
+      }
+    });
+
     socket.on('disconnect', () => {
+      const leaving = params.registry.getDeviceBySocketId(socket.id);
       const result = params.registry.disconnectSocket(socket.id);
       if (result?.removed) {
+        const ch = leaving ? deviceWalkieChannel.get(leaving.id) : undefined;
+        if (leaving && ch) {
+          deviceWalkieChannel.delete(leaving.id);
+          walkieChannels.get(ch)?.delete(leaving.id);
+          const sp = walkieSpeakers.get(ch);
+          if (sp?.deviceId === leaving.id) {
+            walkieSpeakers.delete(ch);
+          }
+          broadcastWalkieState(ch);
+        }
         io.emit('device:offline', { deviceId: result.deviceId });
         io.emit('devices:list', params.registry.listDevices());
       }

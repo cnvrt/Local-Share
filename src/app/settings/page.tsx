@@ -1,11 +1,15 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import {
   FolderOpen,
+  History,
   Info,
   QrCode,
+  Shield,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Wifi,
 } from 'lucide-react';
@@ -160,6 +164,78 @@ export default function SettingsPage() {
         <p className="mt-0.5 text-sm text-slate-500 dark:text-zinc-400">
           Configure device identity, transfer behavior, theme, and trusted LAN pairings.
         </p>
+      </div>
+
+      {/* Security Mode Toggle */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Shield className="h-4 w-4 text-blue-500" />
+            Security &amp; Pairing Mode
+          </CardTitle>
+          <CardDescription>
+            Turn Security OFF for instant open sharing (no 6-character pairing code needed), or ON to require device pairing and manual file acceptance.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+              {settings.securityEnabled ? 'Security Mode: ON' : 'Security Mode: OFF (Simple Mode)'}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              {settings.securityEnabled
+                ? 'Requires 6-character QR pairing code and manual confirmation for incoming files.'
+                : 'Anyone on your room/LAN can connect via direct QR link with zero pairing code prompts.'}
+            </p>
+          </div>
+          <Switch
+            checked={settings.securityEnabled}
+            onCheckedChange={(checked) =>
+              updateSettings({
+                securityEnabled: checked,
+                autoAccept: !checked,
+              })
+            }
+            aria-label="Toggle Security Mode"
+          />
+        </CardContent>
+      </Card>
+
+      {/* Android App & History Quick Links */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Card className="p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+              <Smartphone className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold">Android App (.apk)</p>
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                Native LAN auto-discovery &amp; Walkie mic
+              </p>
+            </div>
+          </div>
+          <a href="/LocalShare.apk" download="LocalShare.apk">
+            <Button size="sm" variant="outline">Download</Button>
+          </a>
+        </Card>
+
+        <Card className="p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300">
+              <History className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold">Transfer History</p>
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                View sent &amp; received file logs
+              </p>
+            </div>
+          </div>
+          <Link href="/history">
+            <Button size="sm" variant="outline">Open</Button>
+          </Link>
+        </Card>
       </div>
 
       {/* Device Identity */}
@@ -407,57 +483,59 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      {/* Paired Devices */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-emerald-500" />
-              Paired Devices
-            </CardTitle>
-            <CardDescription>
-              Devices paired via QR code or 6-character pairing code.
-            </CardDescription>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => setQrModalOpen(true)}>
-            <QrCode className="h-3.5 w-3.5" />
-            Pair New
-          </Button>
-        </CardHeader>
-        <CardContent>
-          {pairedDevices.length === 0 ? (
-            <p className="text-sm text-slate-500 dark:text-zinc-400">
-              No paired devices yet.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {pairedDevices.map((d) => (
-                <div
-                  key={d.deviceId}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-zinc-800"
-                >
-                  <div>
-                    <p className="font-medium text-slate-900 dark:text-zinc-100">
-                      {d.deviceName}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400 capitalize">
-                      {d.deviceType} · {d.ip} · Paired {new Date(d.pairedAt).toLocaleDateString()}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
-                    onClick={() => handleRevokePaired(d.deviceId)}
-                  >
-                    Revoke
-                  </Button>
-                </div>
-              ))}
+      {/* Paired Devices (only shown when Security Mode is ON) */}
+      {settings.securityEnabled ? (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                Paired Devices
+              </CardTitle>
+              <CardDescription>
+                Devices paired via QR code or 6-character pairing code.
+              </CardDescription>
             </div>
-          )}
-        </CardContent>
-      </Card>
+            <Button size="sm" variant="outline" onClick={() => setQrModalOpen(true)}>
+              <QrCode className="h-3.5 w-3.5" />
+              Pair New
+            </Button>
+          </CardHeader>
+          <CardContent>
+            {pairedDevices.length === 0 ? (
+              <p className="text-sm text-slate-500 dark:text-zinc-400">
+                No paired devices yet.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {pairedDevices.map((d) => (
+                  <div
+                    key={d.deviceId}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-zinc-800"
+                  >
+                    <div>
+                      <p className="font-medium text-slate-900 dark:text-zinc-100">
+                        {d.deviceName}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400 capitalize">
+                        {d.deviceType} · {d.ip} · Paired {new Date(d.pairedAt).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                      onClick={() => handleRevokePaired(d.deviceId)}
+                    >
+                      Revoke
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Danger / Data Management */}
       <Card>

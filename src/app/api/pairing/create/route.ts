@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { createCloudPairingSession } from '@/lib/cloud/cloudSignalingStore';
+import QRCode from 'qrcode';
+import {
+  createCloudPairingSession,
+  createSimpleCloudQr,
+} from '@/lib/cloud/cloudSignalingStore';
 import {
   extractRequestOrigin,
   getLanServicesOrNull,
@@ -10,12 +14,33 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   const services = getLanServicesOrNull();
+  const isSimple = req.nextUrl.searchParams.get('simple') === '1';
+
   if (!services) {
     const origin = extractRequestOrigin(req);
     const roomId = req.nextUrl.searchParams.get('roomId') ?? undefined;
-    const session = await createCloudPairingSession(origin, roomId);
+    const session = isSimple
+      ? await createSimpleCloudQr(origin, roomId)
+      : await createCloudPairingSession(origin, roomId);
     metric('pairing.created', 1, { mode: 'vercel-cloud' });
     return NextResponse.json(session);
+  }
+
+  if (isSimple) {
+    const lanUrl = services.networkManager.getActiveLanUrl();
+    const qrDataUrl = await QRCode.toDataURL(lanUrl, {
+      width: 280,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#0f172a', light: '#ffffff' },
+    });
+    return NextResponse.json({
+      token: 'open-lan',
+      code: 'OPEN',
+      qrDataUrl,
+      url: lanUrl,
+      expiresAt: Date.now() + 24 * 60 * 60_000,
+    });
   }
 
   const key = req.headers.get('x-forwarded-for') ?? 'local';

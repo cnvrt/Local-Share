@@ -1,6 +1,7 @@
 import type { RealtimeClient } from '@/lib/realtime/realtimeClient';
 import { createIncrementalSha256 } from '@/lib/security/sha256';
 import { sanitizeFilename } from '@/lib/security/sanitize';
+import { saveBlobWithAndroidFallback } from '@/lib/networking/androidBridge';
 import { writeStreamToDirectory } from '@/lib/networking/fileSystemAccess';
 
 const WEBRTC_CHUNK_SIZE = 64 * 1024; // 64 KB
@@ -321,15 +322,7 @@ export function attachWebRtcReceiver(opts: WebRtcReceiveOptions): () => void {
                 blob.stream() as ReadableStream<Uint8Array>
               );
             } else {
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = fileName;
-              a.style.display = 'none';
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-              setTimeout(() => URL.revokeObjectURL(url), 10_000);
+              await saveBlobWithAndroidFallback(blob, fileName, 'application/octet-stream');
             }
 
             opts.onComplete(digest);

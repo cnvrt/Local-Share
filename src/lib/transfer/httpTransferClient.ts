@@ -1,5 +1,6 @@
 import { createIncrementalSha256, hashBlobChunked } from '@/lib/security/sha256';
 import { sanitizeFilename } from '@/lib/security/sanitize';
+import { saveBlobWithAndroidFallback } from '@/lib/networking/androidBridge';
 import { writeStreamToDirectory } from '@/lib/networking/fileSystemAccess';
 
 const CHUNK_SIZE_BYTES = 8 * 1024 * 1024; // 8 MB chunks for resumable spool transfers
@@ -320,15 +321,7 @@ export async function downloadFileStream(params: {
   }
 
   const blob = new Blob(chunks as BlobPart[], { type: 'application/octet-stream' });
-  const objectUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = objectUrl;
-  a.download = safeName;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+  await saveBlobWithAndroidFallback(blob, safeName, 'application/octet-stream');
 
   return {
     receiverChecksum: hasher.digestHex(),

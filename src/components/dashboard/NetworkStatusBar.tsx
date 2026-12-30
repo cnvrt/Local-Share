@@ -121,7 +121,7 @@ export function NetworkStatusBar() {
 
           <Button variant="outline" size="sm" onClick={() => setQrModalOpen(true)}>
             <QrCode className="h-3.5 w-3.5" />
-            QR Pair
+            QR
           </Button>
 
           <Button

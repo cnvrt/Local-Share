@@ -15,6 +15,7 @@ export function QrPairingModal() {
   const open = useLocalShareStore((s) => s.qrModalOpen);
   const setOpen = useLocalShareStore((s) => s.setQrModalOpen);
   const settings = useLocalShareStore((s) => s.settings);
+  const securityEnabled = settings.securityEnabled;
   const serverMode = useLocalShareStore((s) => s.serverMode);
   const activeRoomId = useLocalShareStore((s) => s.activeRoomId);
   const pushToast = useLocalShareStore((s) => s.pushToast);
@@ -33,9 +34,12 @@ export function QrPairingModal() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const qs = activeRoomId ? `?roomId=${encodeURIComponent(activeRoomId)}` : '';
+      const params = new URLSearchParams();
+      if (activeRoomId) params.set('roomId', activeRoomId);
+      if (!securityEnabled) params.set('simple', '1');
+      const qs = params.toString() ? `?${params.toString()}` : '';
       const res = await fetch(`/api/pairing/create${qs}`, { method: 'POST' });
-      if (!res.ok) throw new Error('Failed to generate pairing QR code');
+      if (!res.ok) throw new Error('Failed to generate QR code');
       const data = (await res.json()) as PairingCreateResponse;
       setSession(data);
       if (data.roomId && serverMode === 'vercel-cloud') {
@@ -43,11 +47,11 @@ export function QrPairingModal() {
       }
       setSecondsLeft(Math.max(0, Math.floor((data.expiresAt - Date.now()) / 1000)));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to create pairing session');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to create QR session');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeRoomId, securityEnabled, serverMode]);
 
   React.useEffect(() => {
     if (open && tab === 'show') {
@@ -165,36 +169,42 @@ export function QrPairingModal() {
     <Dialog
       open={open}
       onClose={() => setOpen(false)}
-      title="QR Code Device Pairing"
-      description="Connect and trust another device on your local network using a temporary single-use token."
+      title={securityEnabled ? 'QR Code Device Pairing' : 'Open on Phone / Share Link'}
+      description={
+        securityEnabled
+          ? 'Connect and trust another device using a temporary single-use token.'
+          : 'Scan this QR code or open the link on another device — no pairing code needed.'
+      }
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-zinc-800">
-          <button
-            type="button"
-            onClick={() => setTab('show')}
-            className={`rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-              tab === 'show'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
-                : 'text-slate-600 dark:text-zinc-400'
-            }`}
-          >
-            Show QR Code
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('enter')}
-            className={`rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-              tab === 'enter'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
-                : 'text-slate-600 dark:text-zinc-400'
-            }`}
-          >
-            Pair This Device
-          </button>
-        </div>
+        {securityEnabled ? (
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-zinc-800">
+            <button
+              type="button"
+              onClick={() => setTab('show')}
+              className={`rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                tab === 'show'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
+                  : 'text-slate-600 dark:text-zinc-400'
+              }`}
+            >
+              Show QR Code
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('enter')}
+              className={`rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                tab === 'enter'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
+                  : 'text-slate-600 dark:text-zinc-400'
+              }`}
+            >
+              Pair This Device
+            </button>
+          </div>
+        ) : null}
 
-        {tab === 'show' ? (
+        {!securityEnabled || tab === 'show' ? (
           <div className="flex flex-col items-center space-y-4">
             {session?.qrDataUrl ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
@@ -212,32 +222,54 @@ export function QrPairingModal() {
 
             {session ? (
               <div className="w-full space-y-2 text-center">
-                <div className="flex items-center justify-center gap-2">
-                  <span className="font-mono text-xl font-bold tracking-widest text-slate-900 dark:text-zinc-100">
-                    {session.code}
-                  </span>
-                  <Button variant="ghost" size="icon" onClick={copyCode} aria-label="Copy code">
-                    <Copy className="h-4 w-4" />
-                  </Button>
-                </div>
+                {securityEnabled ? (
+                  <div className="flex items-center justify-center gap-2">
+                    <span className="font-mono text-xl font-bold tracking-widest text-slate-900 dark:text-zinc-100">
+                      {session.code}
+                    </span>
+                    <Button variant="ghost" size="icon" onClick={copyCode} aria-label="Copy code">
+                      <Copy className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ) : null}
                 <p className="text-xs text-slate-500 dark:text-zinc-400 break-all">
                   {session.url}
                 </p>
                 <div className="flex items-center justify-center gap-3 pt-1">
-                  <span className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
-                    {secondsLeft > 0
-                      ? `Expires in ${mins}:${String(secs).padStart(2, '0')}`
-                      : 'Expired'}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={generateSession}
-                    disabled={loading}
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-                    Regenerate
-                  </Button>
+                  {securityEnabled ? (
+                    <>
+                      <span className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
+                        {secondsLeft > 0
+                          ? `Expires in ${mins}:${String(secs).padStart(2, '0')}`
+                          : 'Expired'}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={generateSession}
+                        disabled={loading}
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                        Regenerate
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(session.url);
+                          pushToast({ title: 'Link copied', variant: 'success' });
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy Link
+                    </Button>
+                  )}
                 </div>
               </div>
             ) : null}
@@ -304,13 +336,15 @@ export function QrPairingModal() {
           </div>
         ) : null}
 
-        <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-zinc-950 dark:text-zinc-400">
-          <KeyRound className="h-4 w-4 shrink-0 text-blue-500" />
-          <span>
-            QR codes contain only your LAN address and a 5-minute single-use token. No
-            permanent credentials are ever exposed.
-          </span>
-        </div>
+        {securityEnabled ? (
+          <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-zinc-950 dark:text-zinc-400">
+            <KeyRound className="h-4 w-4 shrink-0 text-blue-500" />
+            <span>
+              QR codes contain only your address and a 5-minute single-use token. You can
+              turn Security Mode off anytime in Settings.
+            </span>
+          </div>
+        ) : null}
       </div>
     </Dialog>
   );

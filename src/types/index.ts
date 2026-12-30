@@ -180,10 +180,41 @@ export interface AppSettings {
   deviceId: string;
   deviceName: string;
   deviceType: DeviceType;
+  securityEnabled: boolean;
   autoAccept: boolean;
   maxSimultaneousTransfers: number;
   defaultTransportMode: TransportMode;
   theme: ThemePreference;
+}
+
+export type WalkieChannel =
+  | 'ch-1'
+  | 'ch-2'
+  | 'ch-3'
+  | 'ch-4'
+  | 'ch-5'
+  | 'ch-6'
+  | 'ch-7'
+  | 'ch-8';
+
+export interface WalkieMember {
+  id: string;
+  name: string;
+  type: DeviceType;
+}
+
+export interface WalkieSpeakerState {
+  deviceId: string;
+  deviceName: string;
+  channel: WalkieChannel;
+  targetDeviceId?: string | null;
+  startedAt: number;
+}
+
+export interface WalkieChannelState {
+  channel: WalkieChannel;
+  members: WalkieMember[];
+  activeSpeaker: WalkieSpeakerState | null;
 }
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';

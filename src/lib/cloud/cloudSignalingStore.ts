@@ -6,6 +6,9 @@ import type {
   PairingCreateResponse,
   PeerDevice,
   TransferFileMeta,
+  WalkieChannel,
+  WalkieMember,
+  WalkieSpeakerState,
 } from '@/types';
 import { isPotentiallyDangerousFile, sanitizeFilename } from '@/lib/security/sanitize';
 import {
@@ -17,6 +20,10 @@ import {
   transferOfferSchema,
   transferRejectSchema,
   transferRetrySchema,
+  walkieAudioChunkSchema,
+  walkieJoinSchema,
+  walkiePttStartSchema,
+  walkiePttStopSchema,
   webrtcSignalSchema,
 } from '@/lib/validation/schemas';
 
@@ -236,6 +243,32 @@ async function broadcastRoom(
       .filter((p) => p.id !== excludeDeviceId)
       .map((p) => deliverToDevice(p.id, event, payload))
   );
+}
+
+export async function createSimpleCloudQr(
+  origin: string,
+  roomId?: string
+): Promise<PairingCreateResponse> {
+  const effectiveRoom = roomId || `room-${generatePairingCode().toLowerCase()}`;
+  const url = `${origin}/?room=${encodeURIComponent(effectiveRoom)}`;
+  const qrDataUrl = await QRCode.toDataURL(url, {
+    width: 280,
+    margin: 2,
+    errorCorrectionLevel: 'M',
+    color: {
+      dark: '#0f172a',
+      light: '#ffffff',
+    },
+  });
+
+  return {
+    token: effectiveRoom,
+    code: effectiveRoom.toUpperCase(),
+    qrDataUrl,
+    url,
+    expiresAt: Date.now() + 24 * 60 * 60_000,
+    roomId: effectiveRoom,
+  };
 }
 
 export async function createCloudPairingSession(
@@ -577,6 +610,139 @@ export async function handleCloudEvent(params: {
         fileId: parsed.data.fileId,
         payload: parsed.data.payload,
       });
+      return {};
+    }
+
+    case 'walkie:join': {
+      const parsed = walkieJoinSchema.safeParse(payload);
+      if (!parsed.success) return { ack: { ok: false, error: 'Invalid channel.' } };
+      const channel = parsed.data.channel as WalkieChannel;
+      const peers = await listRoomPeers(roomId);
+      const me = peers.find((p) => p.id === deviceId);
+      if (!me) return { ack: { ok: false, error: 'Device not registered.' } };
+
+      const wKey = `walkie:${roomId}:${channel}`;
+      const state = (await cacheGet<{
+        members: Record<string, WalkieMember & { lastSeen: number }>;
+        activeSpeaker: WalkieSpeakerState | null;
+      }>(wKey)) ?? { members: {}, activeSpeaker: null };
+
+      const now = Date.now();
+      for (const [id, m] of Object.entries(state.members)) {
+        if (now - m.lastSeen > PEER_TTL_MS) delete state.members[id];
+      }
+      state.members[deviceId] = { id: me.id, name: me.name, type: me.type, lastSeen: now };
+      await cacheSet(wKey, state, 60);
+
+      const membersList = Object.values(state.members).map(({ id, name, type }) => ({
+        id,
+        name,
+        type,
+      }));
+      const broadcastPayload = {
+        channel,
+        members: membersList,
+        activeSpeaker: state.activeSpeaker,
+      };
+      await Promise.all(
+        membersList.map((m) => deliverToDevice(m.id, 'walkie:channel-state', broadcastPayload))
+      );
+      return { ack: { ok: true, ...broadcastPayload } };
+    }
+
+    case 'walkie:ptt-start': {
+      const parsed = walkiePttStartSchema.safeParse(payload);
+      if (!parsed.success) return { ack: { ok: false, error: 'Invalid PTT payload.' } };
+      const channel = parsed.data.channel as WalkieChannel;
+      const peers = await listRoomPeers(roomId);
+      const me = peers.find((p) => p.id === deviceId);
+      if (!me) return { ack: { ok: false, error: 'Device not registered.' } };
+
+      const wKey = `walkie:${roomId}:${channel}`;
+      const state = (await cacheGet<{
+        members: Record<string, WalkieMember & { lastSeen: number }>;
+        activeSpeaker: WalkieSpeakerState | null;
+      }>(wKey)) ?? { members: {}, activeSpeaker: null };
+
+      if (
+        state.activeSpeaker &&
+        state.activeSpeaker.deviceId !== deviceId &&
+        Date.now() - state.activeSpeaker.startedAt < 30_000
+      ) {
+        return {
+          ack: {
+            ok: false,
+            error: `${state.activeSpeaker.deviceName} is currently speaking.`,
+          },
+        };
+      }
+
+      const speaker: WalkieSpeakerState = {
+        deviceId: me.id,
+        deviceName: me.name,
+        channel,
+        targetDeviceId: parsed.data.targetDeviceId ?? null,
+        startedAt: Date.now(),
+      };
+      state.activeSpeaker = speaker;
+      await cacheSet(wKey, state, 60);
+
+      const memberIds = Object.keys(state.members);
+      await Promise.all(
+        memberIds
+          .filter((id) => !speaker.targetDeviceId || id === speaker.targetDeviceId || id === me.id)
+          .map((id) => deliverToDevice(id, 'walkie:speaker', { channel, speaker }))
+      );
+      return { ack: { ok: true, speaker } };
+    }
+
+    case 'walkie:audio-chunk': {
+      const parsed = walkieAudioChunkSchema.safeParse(payload);
+      if (!parsed.success) return {};
+      const { channel, targetDeviceId, pcmBase64, sampleRate } = parsed.data;
+      const wKey = `walkie:${roomId}:${channel}`;
+      const state = await cacheGet<{
+        members: Record<string, WalkieMember & { lastSeen: number }>;
+        activeSpeaker: WalkieSpeakerState | null;
+      }>(wKey);
+      if (!state) return {};
+
+      const senderName = state.members[deviceId]?.name ?? 'Peer';
+      const chunkPayload = {
+        fromDeviceId: deviceId,
+        fromDeviceName: senderName,
+        channel,
+        pcmBase64,
+        sampleRate,
+      };
+      await Promise.all(
+        Object.keys(state.members)
+          .filter((id) => id !== deviceId && (!targetDeviceId || id === targetDeviceId))
+          .map((id) => deliverToDevice(id, 'walkie:audio-chunk', chunkPayload))
+      );
+      return {};
+    }
+
+    case 'walkie:ptt-stop': {
+      const parsed = walkiePttStopSchema.safeParse(payload);
+      if (!parsed.success) return {};
+      const channel = parsed.data.channel as WalkieChannel;
+      const wKey = `walkie:${roomId}:${channel}`;
+      const state = await cacheGet<{
+        members: Record<string, WalkieMember & { lastSeen: number }>;
+        activeSpeaker: WalkieSpeakerState | null;
+      }>(wKey);
+      if (!state) return {};
+
+      if (state.activeSpeaker?.deviceId === deviceId) {
+        state.activeSpeaker = null;
+        await cacheSet(wKey, state, 60);
+        await Promise.all(
+          Object.keys(state.members).map((id) =>
+            deliverToDevice(id, 'walkie:speaker', { channel, speaker: null })
+          )
+        );
+      }
       return {};
     }
 

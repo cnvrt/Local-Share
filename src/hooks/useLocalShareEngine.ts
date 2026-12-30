@@ -9,7 +9,11 @@ import type {
   ServerMode,
   TransferStatus,
   TransportMode,
+  WalkieChannel,
+  WalkieMember,
+  WalkieSpeakerState,
 } from '@/types';
+import { getAndroidBridge } from '@/lib/networking/androidBridge';
 import { detectClientDevice } from '@/lib/networking/deviceDetect';
 import {
   createCloudRealtimeClient,
@@ -27,6 +31,7 @@ import {
   attachWebRtcReceiver,
   sendFileViaWebRtc,
 } from '@/lib/transfer/webrtcTransfer';
+import { walkieAudioEngine } from '@/lib/walkie/walkieAudio';
 import {
   transferKey,
   useLocalShareStore,
@@ -152,12 +157,18 @@ export function useLocalShareEngine(): void {
 
       await refreshNetworkInfo();
 
-      // Handle ?pair=<token> automatically when opened from a QR code scan
+      // Handle ?room=<roomId> (Simple Mode direct link) or ?pair=<token> (Security Mode)
       let pairedRoomId: string | undefined;
       if (typeof window !== 'undefined') {
         const url = new URL(window.location.href);
+        const directRoom = url.searchParams.get('room');
         const pairToken = url.searchParams.get('pair');
-        if (pairToken) {
+        if (directRoom) {
+          pairedRoomId = directRoom;
+          useLocalShareStore.getState().setActiveRoomId(directRoom);
+          url.searchParams.delete('room');
+          window.history.replaceState({}, '', url.pathname + url.search);
+        } else if (pairToken) {
           try {
             const r = await fetch('/api/pairing/verify', {
               method: 'POST',
@@ -224,6 +235,7 @@ export function useLocalShareEngine(): void {
               const st = useLocalShareStore.getState();
               if (ack.self) st.setSelfDevice({ ...ack.self, isSelf: true });
               if (ack.devices) st.setDevices(ack.devices);
+              client.emit('walkie:join', { channel: st.walkieChannel });
             }
           }
         );
@@ -928,6 +940,61 @@ export function useLocalShareEngine(): void {
         }
       );
 
+      client.on(
+        'walkie:channel-state',
+        (payload: {
+          channel: WalkieChannel;
+          members: WalkieMember[];
+          activeSpeaker: WalkieSpeakerState | null;
+        }) => {
+          const st = useLocalShareStore.getState();
+          if (payload.channel === st.walkieChannel) {
+            st.setWalkieChannelState(payload.members, payload.activeSpeaker);
+          }
+        }
+      );
+
+      client.on(
+        'walkie:speaker',
+        (payload: { channel: WalkieChannel; speaker: WalkieSpeakerState | null }) => {
+          const st = useLocalShareStore.getState();
+          if (payload.channel !== st.walkieChannel) return;
+          const prev = st.walkieActiveSpeaker;
+          st.setWalkieActiveSpeaker(payload.speaker);
+
+          if (!st.walkieMuted && st.walkieRogerBeep) {
+            if (!prev && payload.speaker && payload.speaker.deviceId !== st.settings.deviceId) {
+              walkieAudioEngine.playRogerBeep('start');
+              getAndroidBridge()?.vibrate(35);
+            } else if (prev && !payload.speaker && prev.deviceId !== st.settings.deviceId) {
+              walkieAudioEngine.playRogerBeep('end');
+            }
+          }
+          if (!payload.speaker) {
+            st.setWalkieOutputLevel(0);
+          }
+        }
+      );
+
+      client.on(
+        'walkie:audio-chunk',
+        (payload: {
+          fromDeviceId: string;
+          fromDeviceName: string;
+          channel: WalkieChannel;
+          pcmBase64: string;
+          sampleRate: number;
+        }) => {
+          const st = useLocalShareStore.getState();
+          if (st.walkieMuted || payload.channel !== st.walkieChannel) return;
+          const level = walkieAudioEngine.playIncomingChunk(
+            payload.pcmBase64,
+            payload.sampleRate
+          );
+          st.setWalkieOutputLevel(level);
+        }
+      );
+
       client.connect();
 
       pingInterval = setInterval(() => {
@@ -1106,4 +1173,88 @@ export function updateDeviceIdentity(deviceName: string, deviceType: DeviceType)
   const st = useLocalShareStore.getState();
   st.updateSettings({ deviceName, deviceType });
   activeClient?.emit('device:update', { deviceName, deviceType });
+}
+
+export function joinWalkieChannel(channel: WalkieChannel): void {
+  const st = useLocalShareStore.getState();
+  st.setWalkieChannel(channel);
+  st.setWalkieTargetDeviceId(null);
+  activeClient?.emit(
+    'walkie:join',
+    { channel },
+    (ack?: {
+      ok: boolean;
+      members?: WalkieMember[];
+      activeSpeaker?: WalkieSpeakerState | null;
+    }) => {
+      if (ack?.ok) {
+        useLocalShareStore
+          .getState()
+          .setWalkieChannelState(ack.members ?? [], ack.activeSpeaker ?? null);
+      }
+    }
+  );
+}
+
+export async function startWalkiePtt(
+  targetDeviceId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const st = useLocalShareStore.getState();
+  if (!activeClient || !activeClient.isConnected()) {
+    return { ok: false, error: 'Not connected to server.' };
+  }
+  if (st.walkieIsTalking) return { ok: true };
+
+  const channel = st.walkieChannel;
+  const ackRes = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    activeClient!.emit(
+      'walkie:ptt-start',
+      { channel, targetDeviceId: targetDeviceId ?? null },
+      (ack?: { ok: boolean; error?: string }) => {
+        resolve(ack ?? { ok: true });
+      }
+    );
+  });
+
+  if (!ackRes.ok) {
+    return ackRes;
+  }
+
+  try {
+    await walkieAudioEngine.startTransmitting((pcmBase64, level) => {
+      useLocalShareStore.getState().setWalkieInputLevel(level);
+      activeClient?.emit('walkie:audio-chunk', {
+        channel,
+        targetDeviceId: targetDeviceId ?? null,
+        pcmBase64,
+        sampleRate: 16000,
+      });
+    });
+
+    if (st.walkieRogerBeep) {
+      walkieAudioEngine.playRogerBeep('start');
+    }
+    getAndroidBridge()?.vibrate(30);
+    st.setWalkieIsTalking(true);
+    return { ok: true };
+  } catch (err) {
+    activeClient.emit('walkie:ptt-stop', { channel });
+    st.setWalkieIsTalking(false);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Microphone unavailable',
+    };
+  }
+}
+
+export function stopWalkiePtt(): void {
+  const st = useLocalShareStore.getState();
+  if (!st.walkieIsTalking) return;
+  walkieAudioEngine.stopTransmitting();
+  if (st.walkieRogerBeep) {
+    walkieAudioEngine.playRogerBeep('end');
+  }
+  st.setWalkieIsTalking(false);
+  st.setWalkieInputLevel(0);
+  activeClient?.emit('walkie:ptt-stop', { channel: st.walkieChannel });
 }

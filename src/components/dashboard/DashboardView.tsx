@@ -7,6 +7,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   History,
+  Radio,
   Send,
   Settings,
   ShieldCheck,
@@ -80,10 +81,15 @@ export function DashboardView() {
               Send Files
             </Button>
           </Link>
+          <Link href="/walkie">
+            <Button variant="secondary">
+              <Radio className="h-4 w-4 text-blue-500" />
+              Walkie-Talkie
+            </Button>
+          </Link>
           <Link href="/settings">
-            <Button variant="outline">
+            <Button variant="outline" size="icon" aria-label="Settings">
               <Settings className="h-4 w-4" />
-              Settings
             </Button>
           </Link>
         </div>

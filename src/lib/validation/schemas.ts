@@ -128,3 +128,34 @@ export const historyQuerySchema = z.object({
 export const interfaceSelectSchema = z.object({
   address: z.string().ip({ version: 'v4' }),
 });
+
+export const walkieChannelSchema = z.enum([
+  'ch-1',
+  'ch-2',
+  'ch-3',
+  'ch-4',
+  'ch-5',
+  'ch-6',
+  'ch-7',
+  'ch-8',
+]);
+
+export const walkieJoinSchema = z.object({
+  channel: walkieChannelSchema,
+});
+
+export const walkiePttStartSchema = z.object({
+  channel: walkieChannelSchema,
+  targetDeviceId: z.string().min(4).max(80).nullable().optional(),
+});
+
+export const walkieAudioChunkSchema = z.object({
+  channel: walkieChannelSchema,
+  targetDeviceId: z.string().min(4).max(80).nullable().optional(),
+  pcmBase64: z.string().min(4).max(65536),
+  sampleRate: z.number().int().min(8000).max(48000).default(16000),
+});
+
+export const walkiePttStopSchema = z.object({
+  channel: walkieChannelSchema,
+});

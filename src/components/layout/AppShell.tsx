@@ -6,11 +6,13 @@ import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeftRight,
-  History,
   LayoutDashboard,
   Moon,
   QrCode,
+  Radio,
   Settings,
+  Shield,
+  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
@@ -24,9 +26,9 @@ import { QrPairingModal } from '@/components/dashboard/QrPairingModal';
 import { Logo } from './Logo';
 
 const NAV_ITEMS = [
-  { href: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/transfers', label: 'Transfers', icon: ArrowLeftRight },
-  { href: '/history', label: 'History', icon: History },
+  { href: '/', label: 'Home', icon: LayoutDashboard },
+  { href: '/transfers', label: 'Files', icon: ArrowLeftRight },
+  { href: '/walkie', label: 'Walkie', icon: Radio },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -36,7 +38,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { toggleTheme } = useTheme();
 
   const deviceName = useLocalShareStore((s) => s.settings.deviceName);
+  const securityEnabled = useLocalShareStore((s) => s.settings.securityEnabled);
   const connectionState = useLocalShareStore((s) => s.connectionState);
+  const walkieActiveSpeaker = useLocalShareStore((s) => s.walkieActiveSpeaker);
   const setQrModalOpen = useLocalShareStore((s) => s.setQrModalOpen);
   const toasts = useLocalShareStore((s) => s.toasts);
   const dismissToast = useLocalShareStore((s) => s.dismissToast);
@@ -89,7 +93,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t border-slate-200/70 p-4 dark:border-zinc-800/70">
+        <div className="border-t border-slate-200/70 p-4 space-y-2.5 dark:border-zinc-800/70">
+          <a
+            href="/LocalShare.apk"
+            download="LocalShare.apk"
+            className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            <Smartphone className="h-3.5 w-3.5 text-blue-500" />
+            Get Android App (.apk)
+          </a>
+
           <div className="rounded-xl bg-slate-50 p-3 dark:bg-zinc-900">
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
               This Device
@@ -133,8 +146,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={() => setQrModalOpen(true)}
               className="hidden sm:inline-flex"
             >
-              <QrCode className="h-3.5 w-3.5" />
-              Pair Device
+              {securityEnabled ? (
+                <Shield className="h-3.5 w-3.5 text-emerald-500" />
+              ) : (
+                <QrCode className="h-3.5 w-3.5" />
+              )}
+              {securityEnabled ? 'Pair Device' : 'Share QR'}
             </Button>
 
             <Button
@@ -148,6 +165,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Button>
           </div>
         </header>
+
+        {walkieActiveSpeaker ? (
+          <Link
+            href="/walkie"
+            className="mx-auto mt-3 flex w-[calc(100%-2rem)] max-w-6xl items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+          >
+            <span className="flex items-center gap-2">
+              <Radio className="h-3.5 w-3.5 animate-pulse" />
+              <strong>{walkieActiveSpeaker.deviceName}</strong> is speaking on{' '}
+              {walkieActiveSpeaker.channel.toUpperCase()}
+            </span>
+            <span className="underline">Open Walkie</span>
+          </Link>
+        ) : null}
 
         <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6">{children}</main>
       </div>

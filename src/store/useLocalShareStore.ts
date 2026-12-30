@@ -7,6 +7,9 @@ import type {
   PeerDevice,
   ServerMode,
   TransferFileState,
+  WalkieChannel,
+  WalkieMember,
+  WalkieSpeakerState,
 } from '@/types';
 import { generateId } from '@/lib/security/random';
 import { detectClientDevice } from '@/lib/networking/deviceDetect';
@@ -33,7 +36,8 @@ function loadInitialSettings(): AppSettings {
     deviceId: generateId(),
     deviceName: detected.defaultName,
     deviceType: detected.deviceType,
-    autoAccept: false,
+    securityEnabled: false,
+    autoAccept: true,
     maxSimultaneousTransfers: 3,
     defaultTransportMode: 'lan-direct',
     theme: 'system',
@@ -85,6 +89,15 @@ interface LocalShareStore {
   qrModalOpen: boolean;
   diagnosticsModalOpen: boolean;
   toasts: ToastItem[];
+  walkieChannel: WalkieChannel;
+  walkieTargetDeviceId: string | null;
+  walkieMembers: WalkieMember[];
+  walkieActiveSpeaker: WalkieSpeakerState | null;
+  walkieIsTalking: boolean;
+  walkieMuted: boolean;
+  walkieRogerBeep: boolean;
+  walkieInputLevel: number;
+  walkieOutputLevel: number;
 
   initSettings: () => AppSettings;
   updateSettings: (partial: Partial<AppSettings>) => void;
@@ -114,6 +127,15 @@ interface LocalShareStore {
   setDiagnosticsModalOpen: (open: boolean) => void;
   pushToast: (toast: Omit<ToastItem, 'id'>) => void;
   dismissToast: (id: string) => void;
+  setWalkieChannel: (channel: WalkieChannel) => void;
+  setWalkieTargetDeviceId: (id: string | null) => void;
+  setWalkieChannelState: (members: WalkieMember[], activeSpeaker: WalkieSpeakerState | null) => void;
+  setWalkieActiveSpeaker: (speaker: WalkieSpeakerState | null) => void;
+  setWalkieIsTalking: (talking: boolean) => void;
+  setWalkieMuted: (muted: boolean) => void;
+  setWalkieRogerBeep: (enabled: boolean) => void;
+  setWalkieInputLevel: (level: number) => void;
+  setWalkieOutputLevel: (level: number) => void;
 }
 
 export const useLocalShareStore = create<LocalShareStore>((set, get) => ({
@@ -133,7 +155,8 @@ export const useLocalShareStore = create<LocalShareStore>((set, get) => ({
     deviceId: '',
     deviceName: 'Local Device',
     deviceType: 'desktop',
-    autoAccept: false,
+    securityEnabled: false,
+    autoAccept: true,
     maxSimultaneousTransfers: 3,
     defaultTransportMode: 'lan-direct',
     theme: 'system',
@@ -143,6 +166,15 @@ export const useLocalShareStore = create<LocalShareStore>((set, get) => ({
   qrModalOpen: false,
   diagnosticsModalOpen: false,
   toasts: [],
+  walkieChannel: 'ch-1',
+  walkieTargetDeviceId: null,
+  walkieMembers: [],
+  walkieActiveSpeaker: null,
+  walkieIsTalking: false,
+  walkieMuted: false,
+  walkieRogerBeep: true,
+  walkieInputLevel: 0,
+  walkieOutputLevel: 0,
 
   initSettings: () => {
     const existing = get();
@@ -260,4 +292,15 @@ export const useLocalShareStore = create<LocalShareStore>((set, get) => ({
     set((state) => ({
       toasts: state.toasts.filter((t) => t.id !== id),
     })),
+
+  setWalkieChannel: (walkieChannel) => set({ walkieChannel }),
+  setWalkieTargetDeviceId: (walkieTargetDeviceId) => set({ walkieTargetDeviceId }),
+  setWalkieChannelState: (walkieMembers, walkieActiveSpeaker) =>
+    set({ walkieMembers, walkieActiveSpeaker }),
+  setWalkieActiveSpeaker: (walkieActiveSpeaker) => set({ walkieActiveSpeaker }),
+  setWalkieIsTalking: (walkieIsTalking) => set({ walkieIsTalking }),
+  setWalkieMuted: (walkieMuted) => set({ walkieMuted }),
+  setWalkieRogerBeep: (walkieRogerBeep) => set({ walkieRogerBeep }),
+  setWalkieInputLevel: (walkieInputLevel) => set({ walkieInputLevel }),
+  setWalkieOutputLevel: (walkieOutputLevel) => set({ walkieOutputLevel }),
 }));
