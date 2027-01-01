@@ -5,12 +5,14 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Download,
+  ExternalLink,
   RotateCcw,
   ShieldCheck,
   X,
   XCircle,
 } from 'lucide-react';
 import type { TransferFileState } from '@/types';
+import { getAndroidBridge, openReceivedFile } from '@/lib/networking/androidBridge';
 import { formatBytes, formatEta, formatSpeed } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -61,6 +63,16 @@ export function TransferProgressCard({ transfer }: { transfer: TransferFileState
 
   const checksumDisplay =
     transfer.serverChecksum ?? transfer.senderChecksum ?? transfer.receiverChecksum;
+  const displayName = transfer.savedFileName ?? transfer.sanitizedName;
+  const canOpenReceived =
+    !isSent &&
+    transfer.status === 'completed' &&
+    Boolean(
+      transfer.savedUri ||
+        transfer.previewUrl ||
+        (transfer.savedFileName && getAndroidBridge()) ||
+        getAndroidBridge()
+    );
 
   return (
     <Card className="p-4">
@@ -83,7 +95,7 @@ export function TransferProgressCard({ transfer }: { transfer: TransferFileState
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <p className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                {transfer.sanitizedName}
+                {displayName}
               </p>
               <StatusBadge status={transfer.status} />
               <Badge variant="outline" className="text-[11px]">
@@ -100,6 +112,25 @@ export function TransferProgressCard({ transfer }: { transfer: TransferFileState
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {canOpenReceived ? (
+            <Button
+              variant="success"
+              size="sm"
+              className="h-8 gap-1.5"
+              onClick={() =>
+                openReceivedFile({
+                  uri: transfer.savedUri,
+                  savedName: displayName,
+                  mimeType: transfer.mimeType,
+                  previewUrl: transfer.previewUrl,
+                })
+              }
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Open
+            </Button>
+          ) : null}
+
           {!isSent &&
           transfer.downloadUrl &&
           (transfer.status === 'transferring' || transfer.status === 'completed') ? (

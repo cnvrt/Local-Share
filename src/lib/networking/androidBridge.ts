@@ -1,13 +1,28 @@
+import { guessMimeType } from '@/lib/utils';
+
 export interface LocalShareAndroidBridge {
   isAndroidApp(): boolean;
+  getDeviceModelName?(): string;
   hasMicPermission(): boolean;
   requestMicPermission(): void;
   startMicCapture(): boolean;
   stopMicCapture(): void;
-  saveBase64File(filename: string, mimeType: string, base64Data: string): boolean;
+  beginFileSave?(filename: string, mimeType: string): string;
+  writeFileChunk?(saveId: string, base64Chunk: string): boolean;
+  finishFileSave?(saveId: string): string;
+  abortFileSave?(saveId: string): void;
+  saveBase64File(filename: string, mimeType: string, base64Data: string): string | boolean;
+  openSavedFile?(uriOrName: string, mimeType: string): boolean;
   vibrate(durationMs: number): void;
   setHardwarePttEnabled(enabled: boolean): void;
   openServerSwitcher(): void;
+}
+
+export interface SavedFileResult {
+  savedName: string;
+  savedUri: string | null;
+  mimeType: string;
+  previewUrl: string | null;
 }
 
 declare global {
@@ -15,6 +30,7 @@ declare global {
     LocalShareAndroid?: LocalShareAndroidBridge;
     __onAndroidMicChunk?: (pcmBase64: string, level: number) => void;
     __onHardwarePtt?: (pressed: boolean) => void;
+    __onAndroidDownloadSaved?: (savedName: string, uri: string, mimeType: string) => void;
   }
 }
 
@@ -37,20 +53,99 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+const ANDROID_STREAM_CHUNK_BYTES = 1024 * 1024; // 1 MB base64 chunks to avoid WebView OOM
+
 export async function saveBlobWithAndroidFallback(
   blob: Blob,
   safeFilename: string,
-  mimeType = 'application/octet-stream'
-): Promise<void> {
+  mimeType?: string
+): Promise<SavedFileResult> {
+  const resolvedMime = guessMimeType(safeFilename, mimeType);
   const bridge = getAndroidBridge();
-  if (bridge && typeof bridge.saveBase64File === 'function') {
-    const buffer = await blob.arrayBuffer();
-    const base64 = arrayBufferToBase64(buffer);
-    const saved = bridge.saveBase64File(safeFilename, mimeType, base64);
-    if (saved) return;
+
+  if (bridge) {
+    if (
+      typeof bridge.beginFileSave === 'function' &&
+      typeof bridge.writeFileChunk === 'function' &&
+      typeof bridge.finishFileSave === 'function'
+    ) {
+      const saveId = bridge.beginFileSave(safeFilename, resolvedMime);
+      if (saveId) {
+        let offset = 0;
+        let writeFailed = false;
+        while (offset < blob.size) {
+          const end = Math.min(offset + ANDROID_STREAM_CHUNK_BYTES, blob.size);
+          const buf = await blob.slice(offset, end).arrayBuffer();
+          const ok = bridge.writeFileChunk(saveId, arrayBufferToBase64(buf));
+          if (!ok) {
+            writeFailed = true;
+            break;
+          }
+          offset = end;
+        }
+
+        if (writeFailed) {
+          bridge.abortFileSave?.(saveId);
+        } else {
+          const rawRes = bridge.finishFileSave(saveId);
+          try {
+            const parsed = JSON.parse(rawRes) as {
+              ok?: boolean;
+              savedName?: string;
+              uri?: string;
+              mimeType?: string;
+            };
+            if (parsed.ok) {
+              return {
+                savedName: parsed.savedName || safeFilename,
+                savedUri: parsed.uri || null,
+                mimeType: parsed.mimeType || resolvedMime,
+                previewUrl: null,
+              };
+            }
+          } catch {
+            // fallback below
+          }
+        }
+      }
+    }
+
+    if (typeof bridge.saveBase64File === 'function') {
+      const buffer = await blob.arrayBuffer();
+      const raw = bridge.saveBase64File(safeFilename, resolvedMime, arrayBufferToBase64(buffer));
+      if (typeof raw === 'string') {
+        try {
+          const parsed = JSON.parse(raw) as {
+            ok?: boolean;
+            savedName?: string;
+            uri?: string;
+            mimeType?: string;
+          };
+          if (parsed.ok) {
+            return {
+              savedName: parsed.savedName || safeFilename,
+              savedUri: parsed.uri || null,
+              mimeType: parsed.mimeType || resolvedMime,
+              previewUrl: null,
+            };
+          }
+        } catch {
+          // ignore
+        }
+      } else if (raw === true) {
+        return {
+          savedName: safeFilename,
+          savedUri: null,
+          mimeType: resolvedMime,
+          previewUrl: null,
+        };
+      }
+    }
   }
 
-  const objectUrl = URL.createObjectURL(blob);
+  const typedBlob =
+    blob.type === resolvedMime ? blob : new Blob([blob], { type: resolvedMime });
+  const objectUrl = URL.createObjectURL(typedBlob);
   const a = document.createElement('a');
   a.href = objectUrl;
   a.download = safeFilename;
@@ -58,5 +153,37 @@ export async function saveBlobWithAndroidFallback(
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+  // Keep previewUrl alive for 5 minutes so the user can click "Open" in-session
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 5 * 60_000);
+
+  return {
+    savedName: safeFilename,
+    savedUri: null,
+    mimeType: resolvedMime,
+    previewUrl: objectUrl,
+  };
+}
+
+export function openReceivedFile(params: {
+  uri?: string | null;
+  savedName?: string | null;
+  mimeType?: string | null;
+  previewUrl?: string | null;
+}): boolean {
+  const bridge = getAndroidBridge();
+  const resolvedMime = guessMimeType(params.savedName || '', params.mimeType || undefined);
+
+  if (bridge && typeof bridge.openSavedFile === 'function') {
+    const target = params.uri || params.savedName || '';
+    if (target) {
+      return bridge.openSavedFile(target, resolvedMime);
+    }
+  }
+
+  if (params.previewUrl && typeof window !== 'undefined') {
+    window.open(params.previewUrl, '_blank', 'noopener,noreferrer');
+    return true;
+  }
+
+  return false;
 }

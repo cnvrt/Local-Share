@@ -223,7 +223,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               exit={{ opacity: 0, y: 8, scale: 0.96 }}
               className="pointer-events-auto flex items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
             >
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                   {t.title}
                 </p>
@@ -233,6 +233,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </p>
                 ) : null}
               </div>
+              {t.actionLabel && t.onAction ? (
+                <Button
+                  size="sm"
+                  variant="success"
+                  className="h-7 shrink-0 px-2.5 text-xs"
+                  onClick={() => {
+                    t.onAction?.();
+                    dismissToast(t.id);
+                  }}
+                >
+                  {t.actionLabel}
+                </Button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => dismissToast(t.id)}

@@ -1,26 +1,25 @@
 package com.localshare.app
 
 import android.Manifest
-import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
-import java.io.File
-import java.io.FileOutputStream
+import org.json.JSONObject
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -37,8 +36,14 @@ class AndroidAudioBridge(
     private var capturing = false
     private var captureThread: Thread? = null
 
+    private val activeSaves = ConcurrentHashMap<String, OutputFileTarget>()
+    private val savedUriByName = ConcurrentHashMap<String, Pair<Uri, String>>()
+
     @JavascriptInterface
     fun isAndroidApp(): Boolean = true
+
+    @JavascriptInterface
+    fun getDeviceModelName(): String = FileSaveUtils.getFriendlyDeviceModel()
 
     @JavascriptInterface
     fun hasMicPermission(): Boolean {
@@ -142,33 +147,101 @@ class AndroidAudioBridge(
     }
 
     @JavascriptInterface
-    fun saveBase64File(filename: String, mimeType: String, base64Data: String): Boolean {
+    fun beginFileSave(filename: String, mimeType: String): String {
         return try {
-            val cleanName = filename.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "file" }
-            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+            val target = FileSaveUtils.createOutputTarget(context, filename, mimeType)
+                ?: return ""
+            val saveId = UUID.randomUUID().toString()
+            activeSaves[saveId] = target
+            saveId
+        } catch (_: Exception) {
+            ""
+        }
+    }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                    put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/LocalShare")
-                }
-                val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: return false
-                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "LocalShare"
-                )
-                dir.mkdirs()
-                FileOutputStream(File(dir, cleanName)).use { it.write(bytes) }
-            }
+    @JavascriptInterface
+    fun writeFileChunk(saveId: String, base64Chunk: String): Boolean {
+        val target = activeSaves[saveId] ?: return false
+        return try {
+            val bytes = Base64.decode(base64Chunk, Base64.DEFAULT)
+            target.outputStream.write(bytes)
             true
         } catch (_: Exception) {
             false
         }
+    }
+
+    @JavascriptInterface
+    fun finishFileSave(saveId: String): String {
+        val target = activeSaves.remove(saveId) ?: return JSONObject().put("ok", false).toString()
+        return try {
+            target.outputStream.flush()
+            target.outputStream.close()
+            savedUriByName[target.savedName] = target.uri to target.mimeType
+            JSONObject()
+                .put("ok", true)
+                .put("savedName", target.savedName)
+                .put("uri", target.uri.toString())
+                .put("mimeType", target.mimeType)
+                .toString()
+        } catch (_: Exception) {
+            JSONObject().put("ok", false).toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun abortFileSave(saveId: String) {
+        val target = activeSaves.remove(saveId) ?: return
+        try {
+            target.outputStream.close()
+        } catch (_: Exception) {
+        }
+        try {
+            context.contentResolver.delete(target.uri, null, null)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun saveBase64File(filename: String, mimeType: String, base64Data: String): String {
+        val saveId = beginFileSave(filename, mimeType)
+        if (saveId.isEmpty()) return JSONObject().put("ok", false).toString()
+        if (!writeFileChunk(saveId, base64Data)) {
+            abortFileSave(saveId)
+            return JSONObject().put("ok", false).toString()
+        }
+        return finishFileSave(saveId)
+    }
+
+    @JavascriptInterface
+    fun openSavedFile(uriOrName: String, mimeType: String): Boolean {
+        if (uriOrName.isBlank()) return false
+        val uri: Uri?
+        var resolvedMime = mimeType
+
+        if (uriOrName.startsWith("content://") || uriOrName.startsWith("file://")) {
+            uri = Uri.parse(uriOrName)
+        } else {
+            val cached = savedUriByName[uriOrName]
+            if (cached != null) {
+                uri = cached.first
+                if (resolvedMime.isBlank() || resolvedMime == "application/octet-stream") {
+                    resolvedMime = cached.second
+                }
+            } else {
+                uri = FileSaveUtils.findUriByFileName(context, uriOrName)
+                if (resolvedMime.isBlank() || resolvedMime == "application/octet-stream") {
+                    resolvedMime = FileSaveUtils.guessMimeType(uriOrName)
+                }
+            }
+        }
+
+        if (uri == null) return false
+        return FileSaveUtils.openContentUri(context, uri, resolvedMime)
+    }
+
+    fun registerExternalDownload(savedName: String, uri: Uri, mimeType: String) {
+        savedUriByName[savedName] = uri to mimeType
     }
 
     @JavascriptInterface

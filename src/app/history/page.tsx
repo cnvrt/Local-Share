@@ -4,11 +4,13 @@ import * as React from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  ExternalLink,
   Search,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import type { HistoryRecord } from '@/types';
+import { getAndroidBridge, openReceivedFile } from '@/lib/networking/androidBridge';
 import { clearBrowserHistory, getBrowserHistory } from '@/lib/storage/browserPersistence';
 import { formatBytes } from '@/lib/utils';
 import { useLocalShareStore } from '@/store/useLocalShareStore';
@@ -193,17 +195,38 @@ export default function HistoryPage() {
                       {new Date(rec.startedAt).toLocaleString()}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <Badge
-                        variant={
-                          rec.status === 'completed'
-                            ? 'success'
-                            : rec.status === 'cancelled'
-                            ? 'default'
-                            : 'danger'
-                        }
-                      >
-                        {rec.status}
-                      </Badge>
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          variant={
+                            rec.status === 'completed'
+                              ? 'success'
+                              : rec.status === 'cancelled'
+                              ? 'default'
+                              : 'danger'
+                          }
+                        >
+                          {rec.status}
+                        </Badge>
+                        {rec.direction === 'received' &&
+                        rec.status === 'completed' &&
+                        (rec.savedUri || (rec.savedFileName && getAndroidBridge())) ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-xs"
+                            onClick={() =>
+                              openReceivedFile({
+                                uri: rec.savedUri,
+                                savedName: rec.savedFileName ?? rec.fileName,
+                                mimeType: rec.mimeType,
+                              })
+                            }
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            Open
+                          </Button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}

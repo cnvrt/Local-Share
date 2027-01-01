@@ -1,3 +1,5 @@
+import dns from 'node:dns/promises';
+import os from 'node:os';
 import type { DeviceStatus, DeviceType, PeerDevice } from '@/types';
 import type { LocalShareDatabase } from '../db/sqlite';
 import {
@@ -17,10 +19,55 @@ export class DeviceRegistry {
   private socketToDevice = new Map<string, string>();
   private db: LocalShareDatabase;
   private networkManager: NetworkInterfaceManager;
+  private hostName: string;
 
   constructor(db: LocalShareDatabase, networkManager: NetworkInterfaceManager) {
     this.db = db;
     this.networkManager = networkManager;
+    this.hostName = os.hostname() || '';
+  }
+
+  private enrichGenericName(rawName: string, cleanIp: string, hostIp: string): string {
+    const genericNames = new Set([
+      'windows pc',
+      'linux pc',
+      'mac',
+      'android phone',
+      'android tablet',
+      'local device',
+    ]);
+    if (!genericNames.has(rawName.trim().toLowerCase())) {
+      return rawName;
+    }
+    if (this.hostName && (cleanIp === '127.0.0.1' || cleanIp === hostIp)) {
+      return `${this.hostName} - ${rawName}`;
+    }
+    return rawName;
+  }
+
+  public async tryResolvePeerHostname(
+    deviceId: string,
+    onResolved: (updated: PeerDevice) => void
+  ): Promise<void> {
+    const entry = this.entries.get(deviceId);
+    if (!entry) return;
+    const ip = entry.device.ip;
+    if (ip === '127.0.0.1') return;
+    try {
+      const hosts = await dns.reverse(ip);
+      const first = hosts[0]?.split('.')[0]?.trim();
+      if (first && !entry.device.name.toLowerCase().includes(first.toLowerCase())) {
+        const generic = /^(Windows PC|Linux PC|Mac|Android Phone|Android Tablet)$/i.test(
+          entry.device.name
+        );
+        if (generic) {
+          entry.device.name = `${first} - ${entry.device.name}`;
+          onResolved(entry.device);
+        }
+      }
+    } catch {
+      // reverse DNS not available on all routers; ignore
+    }
   }
 
   public registerSocket(params: {
@@ -39,6 +86,7 @@ export class DeviceRegistry {
     const sameSubnet = isSameSubnet(cleanIp, hostIp, netmask);
     const subnet = getSubnetPrefix(cleanIp, netmask);
     const isTrusted = this.db.isPairedDevice(params.deviceId);
+    const enrichedName = this.enrichGenericName(params.deviceName, cleanIp, hostIp);
     const now = Date.now();
 
     const existing = this.entries.get(params.deviceId);
@@ -46,7 +94,7 @@ export class DeviceRegistry {
       existing.socketIds.add(params.socketId);
       existing.device = {
         ...existing.device,
-        name: params.deviceName,
+        name: enrichedName,
         type: params.deviceType,
         os: params.os,
         browser: params.browser,
@@ -63,7 +111,7 @@ export class DeviceRegistry {
 
     const device: PeerDevice = {
       id: params.deviceId,
-      name: params.deviceName,
+      name: enrichedName,
       type: params.deviceType,
       os: params.os,
       browser: params.browser,

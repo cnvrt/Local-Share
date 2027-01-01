@@ -1,8 +1,12 @@
 import type { RealtimeClient } from '@/lib/realtime/realtimeClient';
 import { createIncrementalSha256 } from '@/lib/security/sha256';
 import { sanitizeFilename } from '@/lib/security/sanitize';
-import { saveBlobWithAndroidFallback } from '@/lib/networking/androidBridge';
+import {
+  saveBlobWithAndroidFallback,
+  type SavedFileResult,
+} from '@/lib/networking/androidBridge';
 import { writeStreamToDirectory } from '@/lib/networking/fileSystemAccess';
+import { guessMimeType } from '@/lib/utils';
 
 const WEBRTC_CHUNK_SIZE = 64 * 1024; // 64 KB
 const HIGH_WATER_MARK = 4 * 1024 * 1024; // 4 MB backpressure threshold
@@ -179,6 +183,7 @@ export async function sendFileViaWebRtc(opts: WebRtcSendOptions): Promise<string
         type: 'meta',
         name: sanitizeFilename(opts.file.name),
         size: total,
+        mimeType: guessMimeType(opts.file.name, opts.file.type),
       })
     );
 
@@ -231,7 +236,7 @@ export interface WebRtcReceiveOptions {
     speedBps: number,
     etaSec: number | null
   ) => void;
-  onComplete: (checksum: string) => void;
+  onComplete: (checksum: string, saved?: SavedFileResult) => void;
   onError: (err: Error) => void;
 }
 
@@ -247,6 +252,7 @@ export function attachWebRtcReceiver(opts: WebRtcReceiveOptions): () => void {
   const hasher = createIncrementalSha256();
   const chunks: Uint8Array[] = [];
   let fileName = 'received-file';
+  let fileMime = 'application/octet-stream';
   let totalSize = 0;
   let receivedBytes = 0;
   const startTime = Date.now();
@@ -310,22 +316,28 @@ export function attachWebRtcReceiver(opts: WebRtcReceiveOptions): () => void {
           if (ctrl.type === 'meta') {
             fileName = sanitizeFilename(String(ctrl.name || 'received-file'));
             totalSize = Number(ctrl.size) || 0;
+            fileMime = guessMimeType(fileName, typeof ctrl.mimeType === 'string' ? ctrl.mimeType : undefined);
           } else if (ctrl.type === 'eof' && !completed) {
             completed = true;
             const digest = hasher.digestHex();
-            const blob = new Blob(chunks as BlobPart[], { type: 'application/octet-stream' });
+            const blob = new Blob(chunks as BlobPart[], { type: fileMime });
 
             if (opts.directoryHandle) {
-              await writeStreamToDirectory(
+              const savedName = await writeStreamToDirectory(
                 opts.directoryHandle,
                 fileName,
                 blob.stream() as ReadableStream<Uint8Array>
               );
+              opts.onComplete(digest, {
+                savedName,
+                savedUri: null,
+                mimeType: fileMime,
+                previewUrl: null,
+              });
             } else {
-              await saveBlobWithAndroidFallback(blob, fileName, 'application/octet-stream');
+              const saved = await saveBlobWithAndroidFallback(blob, fileName, fileMime);
+              opts.onComplete(digest, saved);
             }
-
-            opts.onComplete(digest);
             cleanup();
           }
         } catch {

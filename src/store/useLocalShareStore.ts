@@ -12,7 +12,10 @@ import type {
   WalkieSpeakerState,
 } from '@/types';
 import { generateId } from '@/lib/security/random';
-import { detectClientDevice } from '@/lib/networking/deviceDetect';
+import {
+  detectClientDevice,
+  isGenericDefaultDeviceName,
+} from '@/lib/networking/deviceDetect';
 
 const SETTINGS_STORAGE_KEY = 'localshare_settings_v1';
 
@@ -28,6 +31,8 @@ export interface ToastItem {
   title: string;
   description?: string;
   variant?: 'default' | 'success' | 'warning' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 function loadInitialSettings(): AppSettings {
@@ -36,6 +41,7 @@ function loadInitialSettings(): AppSettings {
     deviceId: generateId(),
     deviceName: detected.defaultName,
     deviceType: detected.deviceType,
+    deviceNameCustomized: false,
     securityEnabled: false,
     autoAccept: true,
     maxSimultaneousTransfers: 3,
@@ -52,12 +58,21 @@ function loadInitialSettings(): AppSettings {
       return fallback;
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const shouldUpgradeName =
+      !parsed.deviceNameCustomized &&
+      parsed.deviceName &&
+      isGenericDefaultDeviceName(parsed.deviceName) &&
+      !isGenericDefaultDeviceName(detected.defaultName);
+
     const merged: AppSettings = {
       ...fallback,
       ...parsed,
       deviceId: parsed.deviceId || fallback.deviceId,
-      deviceName: parsed.deviceName || fallback.deviceName,
+      deviceName: shouldUpgradeName
+        ? detected.defaultName
+        : parsed.deviceName || fallback.deviceName,
       deviceType: parsed.deviceType || fallback.deviceType,
+      deviceNameCustomized: Boolean(parsed.deviceNameCustomized),
     };
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(merged));
     return merged;

@@ -3,9 +3,12 @@ package com.localshare.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.view.KeyEvent
@@ -24,6 +27,10 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class MainActivity : AppCompatActivity() {
 
@@ -42,6 +49,29 @@ class MainActivity : AppCompatActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var hardwarePttEnabled = false
     private var hardwarePttPressed = false
+    private val pendingDownloads = ConcurrentHashMap<Long, Pair<String, String>>()
+
+    private val downloadCompleteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val id = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
+            if (id <= 0L) return
+            val info = pendingDownloads.remove(id) ?: return
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val uri = dm.getUriForDownloadedFile(id) ?: FileSaveUtils.findUriByFileName(this@MainActivity, info.first)
+            if (uri != null) {
+                audioBridge.registerExternalDownload(info.first, uri, info.second)
+                val nameJson = JSONObject.quote(info.first)
+                val uriJson = JSONObject.quote(uri.toString())
+                val mimeJson = JSONObject.quote(info.second)
+                webView.post {
+                    webView.evaluateJavascript(
+                        "window.__onAndroidDownloadSaved && window.__onAndroidDownloadSaved($nameJson, $uriJson, $mimeJson);",
+                        null
+                    )
+                }
+            }
+        }
+    }
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -136,19 +166,35 @@ class MainActivity : AppCompatActivity() {
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             if (url.startsWith("blob:") || url.startsWith("data:")) return@setDownloadListener
-            val filename = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val rawName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val uniqueName = FileSaveUtils.resolveUniqueFileName(this, rawName)
+            val resolvedMime = FileSaveUtils.guessMimeType(uniqueName, mimeType)
             val request = DownloadManager.Request(Uri.parse(url)).apply {
-                setMimeType(mimeType)
+                setMimeType(resolvedMime)
                 addRequestHeader("User-Agent", userAgent)
-                setTitle(filename)
+                setTitle(uniqueName)
                 setDescription("Downloading via LocalShare")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "LocalShare/$filename")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "LocalShare/$uniqueName")
+                } else {
+                    val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "LocalShare")
+                    dir.mkdirs()
+                    setDestinationUri(Uri.fromFile(File(dir, uniqueName)))
+                }
             }
             val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
-            Toast.makeText(this, "Downloading $filename", Toast.LENGTH_SHORT).show()
+            val downloadId = dm.enqueue(request)
+            pendingDownloads[downloadId] = uniqueName to resolvedMime
+            Toast.makeText(this, "Downloading $uniqueName", Toast.LENGTH_SHORT).show()
         }
+
+        ContextCompat.registerReceiver(
+            this,
+            downloadCompleteReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
+        )
 
         lanDiscovery = LanDiscoveryHelper(this) { discovered ->
             runOnUiThread {
@@ -263,6 +309,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(downloadCompleteReceiver)
+        } catch (_: Exception) {
+        }
         audioBridge.stopMicCapture()
         lanDiscovery.stop()
         super.onDestroy()

@@ -101,6 +101,10 @@ export function attachSocketServer(params: {
 
       ack?.({ ok: true, self: device, devices: params.registry.listDevices() });
       io.emit('devices:list', params.registry.listDevices());
+      void params.registry.tryResolvePeerHostname(device.id, (updated) => {
+        io.emit('device:updated', updated);
+        io.emit('devices:list', params.registry.listDevices());
+      });
     });
 
     socket.on('device:update', (raw, ack?: (resp: unknown) => void) => {

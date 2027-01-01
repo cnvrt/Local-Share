@@ -82,3 +82,41 @@ export function getFileCategory(filename: string, mimeType = ''): FileCategory {
   }
   return 'other';
 }
+
+const MIME_MAP: Record<string, string> = {
+  apk: 'application/vnd.android.package-archive',
+  pdf: 'application/pdf',
+  zip: 'application/zip',
+  '7z': 'application/x-7z-compressed',
+  rar: 'application/vnd.rar',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  mp4: 'video/mp4',
+  mkv: 'video/x-matroska',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  json: 'application/json',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+export function guessMimeType(filename: string, fallback?: string): string {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  if (ext && MIME_MAP[ext]) return MIME_MAP[ext];
+  if (fallback && fallback !== 'application/octet-stream') return fallback;
+  return 'application/octet-stream';
+}

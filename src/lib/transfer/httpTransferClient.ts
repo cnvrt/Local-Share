@@ -2,6 +2,7 @@ import { createIncrementalSha256, hashBlobChunked } from '@/lib/security/sha256'
 import { sanitizeFilename } from '@/lib/security/sanitize';
 import { saveBlobWithAndroidFallback } from '@/lib/networking/androidBridge';
 import { writeStreamToDirectory } from '@/lib/networking/fileSystemAccess';
+import { guessMimeType } from '@/lib/utils';
 
 const CHUNK_SIZE_BYTES = 8 * 1024 * 1024; // 8 MB chunks for resumable spool transfers
 const MAX_IN_MEMORY_BLOB_BYTES = 250 * 1024 * 1024; // 250 MB threshold for browser Blob download
@@ -14,6 +15,10 @@ export interface UploadResult {
 export interface DownloadResult {
   receiverChecksum: string | null;
   usedNativeBrowserDownload: boolean;
+  savedName?: string;
+  savedUri?: string | null;
+  previewUrl?: string | null;
+  mimeType?: string;
 }
 
 function sendXhrPut(
@@ -320,11 +325,16 @@ export async function downloadFileStream(params: {
     }
   }
 
-  const blob = new Blob(chunks as BlobPart[], { type: 'application/octet-stream' });
-  await saveBlobWithAndroidFallback(blob, safeName, 'application/octet-stream');
+  const resolvedMime = guessMimeType(safeName);
+  const blob = new Blob(chunks as BlobPart[], { type: resolvedMime });
+  const saved = await saveBlobWithAndroidFallback(blob, safeName, resolvedMime);
 
   return {
     receiverChecksum: hasher.digestHex(),
     usedNativeBrowserDownload: false,
+    savedName: saved.savedName,
+    savedUri: saved.savedUri,
+    previewUrl: saved.previewUrl,
+    mimeType: saved.mimeType,
   };
 }

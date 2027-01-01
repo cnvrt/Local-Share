@@ -6,19 +6,26 @@ import {
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
+  Check,
+  ExternalLink,
   History,
+  Pencil,
   Radio,
   Send,
   Settings,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import type { HistoryRecord } from '@/types';
+import { getAndroidBridge, openReceivedFile } from '@/lib/networking/androidBridge';
 import { getBrowserHistory } from '@/lib/storage/browserPersistence';
 import { formatBytes, formatRelativeTime } from '@/lib/utils';
+import { updateDeviceIdentity } from '@/hooks/useLocalShareEngine';
 import { useLocalShareStore } from '@/store/useLocalShareStore';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { DeviceGrid } from '@/components/devices/DeviceGrid';
 import { ReceivePanel } from '@/components/transfers/ReceivePanel';
 import { TransferProgressCard } from '@/components/transfers/TransferProgressCard';
@@ -30,8 +37,15 @@ export function DashboardView() {
   const selfDevice = useLocalShareStore((s) => s.selfDevice);
   const serverMode = useLocalShareStore((s) => s.serverMode);
   const deviceName = useLocalShareStore((s) => s.settings.deviceName);
+  const deviceType = useLocalShareStore((s) => s.settings.deviceType);
 
   const [recentHistory, setRecentHistory] = React.useState<HistoryRecord[]>([]);
+  const [editingName, setEditingName] = React.useState(false);
+  const [nameDraft, setNameDraft] = React.useState(deviceName);
+
+  React.useEffect(() => {
+    setNameDraft(deviceName);
+  }, [deviceName]);
 
   const activeTransfers = Object.values(transfers)
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -64,9 +78,53 @@ export function DashboardView() {
       {/* Hero Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-            Welcome, {selfDevice?.name ?? deviceName}
-          </h1>
+          {editingName ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = nameDraft.trim();
+                if (trimmed) updateDeviceIdentity(trimmed, deviceType);
+                setEditingName(false);
+              }}
+              className="flex items-center gap-2"
+            >
+              <Input
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                maxLength={64}
+                autoFocus
+                className="h-9 max-w-xs"
+              />
+              <Button type="submit" size="icon" className="h-9 w-9" aria-label="Save name">
+                <Check className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-9 w-9"
+                onClick={() => setEditingName(false)}
+                aria-label="Cancel rename"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </form>
+          ) : (
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+                Welcome, {selfDevice?.name ?? deviceName}
+              </h1>
+              <button
+                type="button"
+                onClick={() => setEditingName(true)}
+                aria-label="Rename this device"
+                title="Rename this device"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           <p className="mt-0.5 text-sm text-slate-500 dark:text-zinc-400">
             {nearbyCount > 0
               ? `${nearbyCount} nearby device${nearbyCount > 1 ? 's' : ''} discovered on your local network.`
@@ -208,6 +266,25 @@ export function DashboardView() {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {item.direction === 'received' &&
+                    item.status === 'completed' &&
+                    (item.savedUri || (item.savedFileName && getAndroidBridge())) ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        onClick={() =>
+                          openReceivedFile({
+                            uri: item.savedUri,
+                            savedName: item.savedFileName ?? item.fileName,
+                            mimeType: item.mimeType,
+                          })
+                        }
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        Open
+                      </Button>
+                    ) : null}
                     {item.checksumVerified ? (
                       <ShieldCheck className="h-4 w-4 text-emerald-500" />
                     ) : null}

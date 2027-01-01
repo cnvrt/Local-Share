@@ -13,8 +13,15 @@ import type {
   WalkieMember,
   WalkieSpeakerState,
 } from '@/types';
-import { getAndroidBridge } from '@/lib/networking/androidBridge';
-import { detectClientDevice } from '@/lib/networking/deviceDetect';
+import {
+  getAndroidBridge,
+  openReceivedFile,
+} from '@/lib/networking/androidBridge';
+import {
+  detectClientDevice,
+  detectEnhancedDeviceName,
+  isGenericDefaultDeviceName,
+} from '@/lib/networking/deviceDetect';
 import {
   createCloudRealtimeClient,
   createSocketIoRealtimeClient,
@@ -96,6 +103,8 @@ function persistCloudHistoryIfNeeded(
     checksum: t.serverChecksum ?? t.senderChecksum ?? t.receiverChecksum ?? null,
     checksumVerified: t.checksumVerified ?? null,
     errorMessage: t.errorMessage ?? null,
+    savedUri: t.savedUri ?? null,
+    savedFileName: t.savedFileName ?? null,
     startedAt: t.createdAt,
     completedAt: t.completedAt ?? Date.now(),
   });
@@ -156,6 +165,18 @@ export function useLocalShareEngine(): void {
       }
 
       await refreshNetworkInfo();
+
+      // Upgrade generic default name ("Windows PC" / "Android Phone") when hostName or hardware model is available
+      const latestState = useLocalShareStore.getState();
+      if (
+        !latestState.settings.deviceNameCustomized &&
+        isGenericDefaultDeviceName(latestState.settings.deviceName)
+      ) {
+        const enhanced = await detectEnhancedDeviceName(latestState.networkInfo);
+        if (enhanced && enhanced !== latestState.settings.deviceName) {
+          latestState.updateSettings({ deviceName: enhanced });
+        }
+      }
 
       // Handle ?room=<roomId> (Simple Mode direct link) or ?pair=<token> (Security Mode)
       let pairedRoomId: string | undefined;
@@ -218,6 +239,31 @@ export function useLocalShareEngine(): void {
           : createSocketIoRealtimeClient();
 
       activeClient = client;
+
+      if (typeof window !== 'undefined') {
+        window.__onAndroidDownloadSaved = (savedName, uri, mimeType) => {
+          const st = useLocalShareStore.getState();
+          const matching = Object.values(st.transfers)
+            .filter((t) => t.direction === 'received')
+            .sort((a, b) => b.createdAt - a.createdAt)[0];
+          if (matching) {
+            st.patchTransfer(matching.groupId, matching.fileId, matching.receiverId, {
+              savedFileName: savedName,
+              savedUri: uri,
+              mimeType,
+            });
+          }
+          st.pushToast({
+            title: `Received ${savedName}`,
+            description: 'Tap Open to launch this file.',
+            variant: 'success',
+            actionLabel: 'Open',
+            onAction: () => {
+              openReceivedFile({ uri, savedName, mimeType });
+            },
+          });
+        };
+      }
 
       const registerSelf = () => {
         const currentSettings = useLocalShareStore.getState().settings;
@@ -359,8 +405,31 @@ export function useLocalShareEngine(): void {
                       receiverChecksum: res.receiverChecksum,
                       status: 'completed',
                       progress: 100,
+                      savedFileName: res.savedName ?? stateItem.sanitizedName,
+                      savedUri: res.savedUri ?? null,
+                      previewUrl: res.previewUrl ?? null,
+                      mimeType: res.mimeType ?? stateItem.mimeType,
                       completedAt: Date.now(),
                     });
+                  persistCloudHistoryIfNeeded(payload.groupId, f.fileId, payload.receiverId);
+                  if (!res.usedNativeBrowserDownload) {
+                    const finalName = res.savedName ?? stateItem.sanitizedName;
+                    useLocalShareStore.getState().pushToast({
+                      title: `Received ${finalName}`,
+                      description: 'File is ready.',
+                      variant: 'success',
+                      actionLabel:
+                        res.savedUri || res.previewUrl || getAndroidBridge() ? 'Open' : undefined,
+                      onAction: () => {
+                        openReceivedFile({
+                          uri: res.savedUri,
+                          savedName: finalName,
+                          mimeType: res.mimeType ?? stateItem.mimeType,
+                          previewUrl: res.previewUrl,
+                        });
+                      },
+                    });
+                  }
                 }
               } catch (err) {
                 if (!(err instanceof DOMException && err.name === 'AbortError')) {
@@ -438,8 +507,31 @@ export function useLocalShareEngine(): void {
                   receiverChecksum: res.receiverChecksum,
                   status: 'completed',
                   progress: 100,
+                  savedFileName: res.savedName ?? stateItem.sanitizedName,
+                  savedUri: res.savedUri ?? null,
+                  previewUrl: res.previewUrl ?? null,
+                  mimeType: res.mimeType ?? stateItem.mimeType,
                   completedAt: Date.now(),
                 });
+              persistCloudHistoryIfNeeded(payload.groupId, payload.fileId, payload.receiverId);
+              if (!res.usedNativeBrowserDownload) {
+                const finalName = res.savedName ?? stateItem.sanitizedName;
+                useLocalShareStore.getState().pushToast({
+                  title: `Received ${finalName}`,
+                  description: 'File is ready.',
+                  variant: 'success',
+                  actionLabel:
+                    res.savedUri || res.previewUrl || getAndroidBridge() ? 'Open' : undefined,
+                  onAction: () => {
+                    openReceivedFile({
+                      uri: res.savedUri,
+                      savedName: finalName,
+                      mimeType: res.mimeType ?? stateItem.mimeType,
+                      previewUrl: res.previewUrl,
+                    });
+                  },
+                });
+              }
             }
           } catch (err) {
             if (!(err instanceof DOMException && err.name === 'AbortError')) {
@@ -904,7 +996,7 @@ export function useLocalShareEngine(): void {
                   progress: total > 0 ? Math.min(100, (received / total) * 100) : 100,
                 });
             },
-            onComplete: (checksum) => {
+            onComplete: (checksum, saved) => {
               client.emit('transfer:receiver-verified', {
                 groupId: data.groupId,
                 fileId,
@@ -916,6 +1008,7 @@ export function useLocalShareEngine(): void {
               const verified = cur?.senderChecksum
                 ? cur.senderChecksum.toLowerCase() === checksum.toLowerCase()
                 : true;
+              const finalName = saved?.savedName ?? cur?.sanitizedName ?? 'received-file';
               useLocalShareStore
                 .getState()
                 .patchTransfer(data.groupId, fileId, myId, {
@@ -923,9 +1016,28 @@ export function useLocalShareEngine(): void {
                   progress: 100,
                   receiverChecksum: checksum,
                   checksumVerified: verified,
+                  savedFileName: finalName,
+                  savedUri: saved?.savedUri ?? null,
+                  previewUrl: saved?.previewUrl ?? null,
+                  mimeType: saved?.mimeType ?? cur?.mimeType,
                   completedAt: Date.now(),
                 });
               persistCloudHistoryIfNeeded(data.groupId, fileId, myId);
+              useLocalShareStore.getState().pushToast({
+                title: `Received ${finalName}`,
+                description: 'Tap Open to launch this file.',
+                variant: 'success',
+                actionLabel:
+                  saved?.savedUri || saved?.previewUrl || getAndroidBridge() ? 'Open' : undefined,
+                onAction: () => {
+                  openReceivedFile({
+                    uri: saved?.savedUri,
+                    savedName: finalName,
+                    mimeType: saved?.mimeType ?? cur?.mimeType,
+                    previewUrl: saved?.previewUrl,
+                  });
+                },
+              });
             },
             onError: (err) => {
               useLocalShareStore
@@ -1171,7 +1283,7 @@ export function retryTransferLeg(
 
 export function updateDeviceIdentity(deviceName: string, deviceType: DeviceType): void {
   const st = useLocalShareStore.getState();
-  st.updateSettings({ deviceName, deviceType });
+  st.updateSettings({ deviceName, deviceType, deviceNameCustomized: true });
   activeClient?.emit('device:update', { deviceName, deviceType });
 }
 

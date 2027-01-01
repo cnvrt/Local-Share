@@ -70,6 +70,9 @@ export interface TransferFileState {
   uploadToken?: string | null;
   downloadUrl?: string | null;
   downloadToken?: string | null;
+  savedUri?: string | null;
+  savedFileName?: string | null;
+  previewUrl?: string | null;
   createdAt: number;
   completedAt?: number | null;
 }
@@ -107,6 +110,8 @@ export interface HistoryRecord {
   checksum: string | null;
   checksumVerified: boolean | null;
   errorMessage: string | null;
+  savedUri?: string | null;
+  savedFileName?: string | null;
   startedAt: number;
   completedAt: number | null;
 }
@@ -180,6 +185,7 @@ export interface AppSettings {
   deviceId: string;
   deviceName: string;
   deviceType: DeviceType;
+  deviceNameCustomized?: boolean;
   securityEnabled: boolean;
   autoAccept: boolean;
   maxSimultaneousTransfers: number;
