@@ -7,6 +7,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -30,14 +32,17 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 class MainActivity : AppCompatActivity() {
 
     companion object {
+        private const val OFFLINE_URL = "file:///android_asset/offline/index.html"
         private const val CLOUD_URL = "https://local-share-ten.vercel.app"
         private const val PREFS_NAME = "localshare_prefs"
         private const val KEY_SERVER_URL = "server_url"
+        private const val KEY_DEVICE_ID = "offline_device_id"
     }
 
     private lateinit var webView: WebView
@@ -45,6 +50,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchServerBtn: Button
     private lateinit var audioBridge: AndroidAudioBridge
     private lateinit var lanDiscovery: LanDiscoveryHelper
+    private lateinit var udpBeacon: UdpDiscoveryBeacon
+    private lateinit var offlineServer: OfflinePeerServer
+    private lateinit var offlineWalkie: UdpWalkieEngine
+    private lateinit var offlineDeviceId: String
+    private var pendingOfflineTarget: Triple<String, Int, String>? = null
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var hardwarePttEnabled = false
@@ -80,6 +90,45 @@ class MainActivity : AppCompatActivity() {
                 if (granted) "Microphone ready for Walkie-Talkie" else "Microphone permission denied",
                 Toast.LENGTH_SHORT
             ).show()
+        }
+
+    private val offlineSendPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val target = pendingOfflineTarget
+            pendingOfflineTarget = null
+            val data = result.data
+            if (target == null || result.resultCode != RESULT_OK || data == null) return@registerForActivityResult
+
+            val uris = mutableListOf<Uri>()
+            val clipData = data.clipData
+            if (clipData != null) {
+                for (i in 0 until clipData.itemCount) {
+                    clipData.getItemAt(i).uri?.let { uris.add(it) }
+                }
+            } else {
+                data.data?.let { uris.add(it) }
+            }
+            if (uris.isEmpty()) return@registerForActivityResult
+
+            OfflinePeerSender.sendUrisToPeer(
+                context = this,
+                uris = uris,
+                peerIp = target.first,
+                peerHttpPort = target.second,
+                senderId = offlineDeviceId,
+                senderName = udpBeacon.getDeviceName()
+            ) { transferId, fileName, sent, total, status, err ->
+                val idJson = JSONObject.quote(transferId)
+                val nameJson = JSONObject.quote(fileName)
+                val stJson = JSONObject.quote(status)
+                val errJson = JSONObject.quote(err ?: "")
+                webView.post {
+                    webView.evaluateJavascript(
+                        "window.__onOfflineSendProgress && window.__onOfflineSendProgress($idJson, $nameJson, $sent, $total, $stJson, $errJson);",
+                        null
+                    )
+                }
+            }
         }
 
     private val filePickerLauncher =
@@ -130,9 +179,78 @@ class MainActivity : AppCompatActivity() {
             webView = webView,
             onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
             onToggleHardwarePtt = { enabled -> hardwarePttEnabled = enabled },
-            onOpenServerSwitcher = { showServerSwitcherDialog() }
+            onOpenServerSwitcher = { showServerSwitcherDialog() },
+            onPickAndSendOffline = { ip, port, peerName ->
+                pendingOfflineTarget = Triple(ip, port, peerName)
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                offlineSendPickerLauncher.launch(Intent.createChooser(intent, "Send files to $peerName"))
+            }
         )
         webView.addJavascriptInterface(audioBridge, "LocalShareAndroid")
+
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        offlineDeviceId = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString(KEY_DEVICE_ID, it).apply()
+        }
+        val defaultOfflineName = "${FileSaveUtils.getFriendlyDeviceModel()} - Android Phone"
+
+        udpBeacon = UdpDiscoveryBeacon(
+            context = this,
+            deviceId = offlineDeviceId,
+            deviceName = defaultOfflineName
+        ) { _ ->
+            val peersJson = JSONObject.quote(udpBeacon.getPeersJson())
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.__onOfflinePeersChanged && window.__onOfflinePeersChanged($peersJson);",
+                    null
+                )
+            }
+        }
+
+        offlineServer = OfflinePeerServer(
+            context = this,
+            deviceId = offlineDeviceId,
+            deviceName = defaultOfflineName
+        ) { savedName, uri, mimeType, size, senderName ->
+            audioBridge.registerExternalDownload(savedName, uri, mimeType)
+            val nameJson = JSONObject.quote(savedName)
+            val uriJson = JSONObject.quote(uri.toString())
+            val mimeJson = JSONObject.quote(mimeType)
+            val senderJson = JSONObject.quote(senderName)
+            webView.post {
+                Toast.makeText(this, "Received $savedName from $senderName", Toast.LENGTH_SHORT).show()
+                webView.evaluateJavascript(
+                    "window.__onOfflineFileReceived && window.__onOfflineFileReceived($nameJson, $uriJson, $mimeJson, $size, $senderJson);",
+                    null
+                )
+            }
+        }
+
+        offlineWalkie = UdpWalkieEngine(
+            context = this,
+            beacon = udpBeacon,
+            onSpeakerChanged = { ch, speakerName ->
+                val chJson = JSONObject.quote(ch)
+                val spJson = if (speakerName != null) JSONObject.quote(speakerName) else "null"
+                webView.post {
+                    webView.evaluateJavascript(
+                        "window.__onOfflineWalkieSpeaker && window.__onOfflineWalkieSpeaker($chJson, $spJson);",
+                        null
+                    )
+                }
+            },
+            onLevelChanged = { _, _ -> }
+        )
+
+        audioBridge.attachOfflineServices(offlineDeviceId, udpBeacon, offlineServer, offlineWalkie)
+        udpBeacon.start()
+        offlineServer.start()
+        offlineWalkie.start()
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -209,9 +327,17 @@ class MainActivity : AppCompatActivity() {
 
         switchServerBtn.setOnClickListener { showServerSwitcherDialog() }
 
-        val savedUrl = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            .getString(KEY_SERVER_URL, CLOUD_URL) ?: CLOUD_URL
-        loadTargetUrl(savedUrl)
+        val savedUrl = prefs.getString(KEY_SERVER_URL, null)
+        val initialUrl = savedUrl ?: if (isInternetAvailable()) OFFLINE_URL else OFFLINE_URL
+        loadTargetUrl(initialUrl)
+    }
+
+    private fun isInternetAvailable(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private fun loadTargetUrl(url: String) {
@@ -224,21 +350,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateHeaderForUrl(url: String) {
-        val label = if (url.contains("vercel.app")) {
-            "Cloud P2P · local-share-ten.vercel.app"
-        } else {
-            "LAN Host · ${Uri.parse(url).host ?: url}"
+        val label = when {
+            url.startsWith("file:///android_asset/offline") -> "Offline Direct (Zero Internet)"
+            url.contains("vercel.app") -> "Cloud P2P · local-share-ten.vercel.app"
+            else -> "LAN Host · ${Uri.parse(url).host ?: url}"
         }
         serverStatusText.text = label
     }
 
     private fun showServerSwitcherDialog() {
         val discovered = lanDiscovery.getDiscoveredServers()
-        val options = mutableListOf("Cloud P2P (local-share-ten.vercel.app)")
-        val urls = mutableListOf(CLOUD_URL)
+        val options = mutableListOf(
+            "Offline Direct (No Internet · Phone ↔ Phone / PC)",
+            "Cloud P2P (local-share-ten.vercel.app)"
+        )
+        val urls = mutableListOf(OFFLINE_URL, CLOUD_URL)
 
         for (srv in discovered) {
-            options.add("LAN: ${srv.name} (${srv.url})")
+            options.add("LAN Host: ${srv.name} (${srv.url})")
             urls.add(srv.url)
         }
         options.add("Enter Custom LAN IP / URL…")
@@ -314,6 +443,9 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         audioBridge.stopMicCapture()
+        offlineWalkie.stop()
+        offlineServer.stop()
+        udpBeacon.stop()
         lanDiscovery.stop()
         super.onDestroy()
     }

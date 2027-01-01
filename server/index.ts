@@ -3,6 +3,7 @@ import next from 'next';
 import { enforceLanGuard } from './middleware/lanGuard';
 import { initServerServices } from './services';
 import { createHttpStreamHandler } from './transfer/httpStreamHandler';
+import { createPeerTransferHandler } from './transfer/peerTransferHandler';
 import { attachSocketServer } from './websocket/socketServer';
 
 const isProd =
@@ -23,6 +24,14 @@ async function main() {
     services.transferManager,
     services.tokenManager
   );
+  const peerHandler = createPeerTransferHandler({
+    hostId: services.hostId,
+    hostName: services.hostName,
+    port,
+    db: services.db,
+    udpMesh: services.udpMesh,
+    getIo: () => services.io,
+  });
 
   const httpServer = http.createServer((req, res) => {
     if (!enforceLanGuard(req, res)) {
@@ -31,6 +40,9 @@ async function main() {
 
     // Intercept binary streaming routes BEFORE Next.js so zero body buffering occurs
     if (streamHandler(req, res)) {
+      return;
+    }
+    if (peerHandler(req, res)) {
       return;
     }
 
@@ -46,6 +58,8 @@ async function main() {
     registry: services.registry,
     transferManager: services.transferManager,
     rateLimiter: services.rateLimiter,
+    udpMesh: services.udpMesh,
+    udpWalkie: services.udpWalkie,
   });
   services.io = io;
 
@@ -77,6 +91,8 @@ async function main() {
   const shutdown = () => {
     console.log('\nShutting down LocalShare server...');
     services.mdns.shutdown();
+    services.udpMesh.shutdown();
+    services.udpWalkie.shutdown();
     services.transferManager.shutdown();
     services.pairingManager.shutdown();
     services.tokenManager.shutdown();

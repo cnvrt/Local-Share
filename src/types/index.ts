@@ -18,6 +18,9 @@ export interface PeerDevice {
   connectedAt: number;
   lastSeen: number;
   isSelf?: boolean;
+  isMeshPeer?: boolean;
+  httpPort?: number;
+  walkiePort?: number;
 }
 
 export type TransportMode = 'lan-direct' | 'lan-spool' | 'webrtc-p2p';
@@ -72,6 +75,7 @@ export interface TransferFileState {
   downloadToken?: string | null;
   savedUri?: string | null;
   savedFileName?: string | null;
+  savedPath?: string | null;
   previewUrl?: string | null;
   createdAt: number;
   completedAt?: number | null;
@@ -112,6 +116,7 @@ export interface HistoryRecord {
   errorMessage: string | null;
   savedUri?: string | null;
   savedFileName?: string | null;
+  savedPath?: string | null;
   startedAt: number;
   completedAt: number | null;
 }

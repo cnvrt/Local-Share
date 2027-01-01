@@ -20,5 +20,5 @@
     "src/lib/security/sanitize.ts",
     "src/lib/validation/schemas.ts"
   ],
-  "exclude": ["node_modules", ".next"]
+  "exclude": ["node_modules", ".next", "desktop", "ios", "android"]
 }

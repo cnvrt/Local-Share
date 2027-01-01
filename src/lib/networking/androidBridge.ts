@@ -25,13 +25,29 @@ export interface SavedFileResult {
   previewUrl: string | null;
 }
 
+export interface LocalShareDesktopBridge {
+  isDesktopApp(): boolean;
+  openFile(filePath: string): Promise<boolean>;
+  showInFolder?(filePath: string): void;
+}
+
 declare global {
   interface Window {
     LocalShareAndroid?: LocalShareAndroidBridge;
+    LocalShareDesktop?: LocalShareDesktopBridge;
     __onAndroidMicChunk?: (pcmBase64: string, level: number) => void;
     __onHardwarePtt?: (pressed: boolean) => void;
     __onAndroidDownloadSaved?: (savedName: string, uri: string, mimeType: string) => void;
   }
+}
+
+export function getDesktopBridge(): LocalShareDesktopBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = window.LocalShareDesktop;
+  if (bridge && typeof bridge.isDesktopApp === 'function' && bridge.isDesktopApp()) {
+    return bridge;
+  }
+  return null;
 }
 
 export function getAndroidBridge(): LocalShareAndroidBridge | null {
@@ -167,9 +183,16 @@ export async function saveBlobWithAndroidFallback(
 export function openReceivedFile(params: {
   uri?: string | null;
   savedName?: string | null;
+  savedPath?: string | null;
   mimeType?: string | null;
   previewUrl?: string | null;
 }): boolean {
+  const desktop = getDesktopBridge();
+  if (desktop && params.savedPath) {
+    void desktop.openFile(params.savedPath);
+    return true;
+  }
+
   const bridge = getAndroidBridge();
   const resolvedMime = guessMimeType(params.savedName || '', params.mimeType || undefined);
 

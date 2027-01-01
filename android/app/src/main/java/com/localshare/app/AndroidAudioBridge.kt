@@ -28,13 +28,81 @@ class AndroidAudioBridge(
     private val webView: WebView,
     private val onRequestMicPermission: () -> Unit,
     private val onToggleHardwarePtt: (Boolean) -> Unit,
-    private val onOpenServerSwitcher: () -> Unit
+    private val onOpenServerSwitcher: () -> Unit,
+    private val onPickAndSendOffline: (peerIp: String, peerPort: Int, peerName: String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var audioRecord: AudioRecord? = null
     @Volatile
     private var capturing = false
     private var captureThread: Thread? = null
+
+    private var offlineBeacon: UdpDiscoveryBeacon? = null
+    private var offlineServer: OfflinePeerServer? = null
+    private var offlineWalkie: UdpWalkieEngine? = null
+    private var offlineSelfId: String = ""
+
+    fun attachOfflineServices(
+        selfId: String,
+        beacon: UdpDiscoveryBeacon,
+        server: OfflinePeerServer,
+        walkie: UdpWalkieEngine
+    ) {
+        offlineSelfId = selfId
+        offlineBeacon = beacon
+        offlineServer = server
+        offlineWalkie = walkie
+    }
+
+    @JavascriptInterface
+    fun getOfflinePeersJson(): String = offlineBeacon?.getPeersJson() ?: "[]"
+
+    @JavascriptInterface
+    fun getOfflineSelfInfoJson(): String {
+        val b = offlineBeacon ?: return "{}"
+        return JSONObject()
+            .put("id", offlineSelfId)
+            .put("name", b.getDeviceName())
+            .put("ip", b.getLocalIpAddress())
+            .put("httpPort", 53318)
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun setOfflineDeviceName(name: String) {
+        offlineBeacon?.setDeviceName(name)
+        offlineServer?.setDeviceName(name)
+    }
+
+    @JavascriptInterface
+    fun pickAndSendFilesToPeer(ip: String, port: Int, peerName: String) {
+        mainHandler.post { onPickAndSendOffline(ip, port, peerName) }
+    }
+
+    @JavascriptInterface
+    fun startOfflineWalkiePtt(channel: String): Boolean {
+        val w = offlineWalkie ?: return false
+        if (!hasMicPermission()) {
+            requestMicPermission()
+            return false
+        }
+        return w.startPtt(channel)
+    }
+
+    @JavascriptInterface
+    fun stopOfflineWalkiePtt() {
+        offlineWalkie?.stopPtt()
+    }
+
+    @JavascriptInterface
+    fun setOfflineWalkieChannel(channel: String) {
+        offlineWalkie?.setChannel(channel)
+    }
+
+    @JavascriptInterface
+    fun setOfflineWalkieMuted(muted: Boolean) {
+        offlineWalkie?.setMuted(muted)
+    }
 
     private val activeSaves = ConcurrentHashMap<String, OutputFileTarget>()
     private val savedUriByName = ConcurrentHashMap<String, Pair<Uri, String>>()

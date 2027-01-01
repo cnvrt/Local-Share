@@ -9,3 +9,6 @@ android/.gradle/
 android/local.properties
 android/app/build/
 android/build/
+desktop/node_modules/
+desktop/app-bundle/
+desktop/release/

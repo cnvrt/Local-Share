@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>LocalShare Offline</title>
+  <style>
+    :root { --bg:#09090b; --card:#111114; --border:#27272a; --text:#f4f4f5; --muted:#a1a1aa; --blue:#2563eb; --green:#10b981; --red:#ef4444; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); padding-bottom:76px; }
+    .container { max-width:680px; margin:0 auto; padding:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px; margin-bottom:14px; }
+    .row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .badge { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; background:rgba(16,185,129,0.14); color:#34d399; }
+    .btn { border:0; border-radius:12px; padding:10px 14px; font-size:13px; font-weight:600; cursor:pointer; background:var(--blue); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text); }
+    .btn-green { background:var(--green); color:#fff; }
+    h1 { font-size:20px; margin:0 0 4px; }
+    p { margin:0; color:var(--muted); font-size:13px; }
+    .nav { position:fixed; bottom:0; left:0; right:0; height:64px; background:#09090bf2; border-top:1px solid var(--border); display:flex; justify-content:space-around; align-items:center; z-index:20; }
+    .nav button { background:none; border:0; color:var(--muted); font-size:12px; font-weight:600; padding:8px 14px; cursor:pointer; }
+    .nav button.active { color:#60a5fa; }
+    .hidden { display:none !important; }
+    .peer { display:flex; align-items:center; justify-content:space-between; padding:12px; border:1px solid var(--border); border-radius:14px; margin-top:10px; background:#15151a; }
+    .channels { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:10px; }
+    .ch-btn { border:0; border-radius:10px; padding:10px; font-weight:700; font-size:12px; background:#1f1f26; color:var(--text); cursor:pointer; }
+    .ch-btn.active { background:var(--blue); color:#fff; }
+    .ptt-wrap { display:flex; flex-direction:column; align-items:center; padding:26px 12px; }
+    .ptt-btn { width:170px; height:170px; border-radius:999px; border:0; color:#fff; font-weight:800; font-size:15px; background:linear-gradient(135deg,#2563eb,#0ea5e9); box-shadow:0 12px 30px rgba(37,99,235,.35); user-select:none; touch-action:none; }
+    .ptt-btn.talking { background:linear-gradient(135deg,#dc2626,#f43f5e); transform:scale(0.96); }
+    input[type="text"] { width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:#09090b; color:var(--text); font-size:14px; }
+    .prog { height:6px; background:#27272a; border-radius:99px; overflow:hidden; margin-top:8px; }
+    .prog > div { height:100%; background:#3b82f6; transition:width .1s; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card row">
+      <div>
+        <h1 id="selfNameTitle">LocalShare Offline</h1>
+        <p id="selfIpText">Scanning Wi-Fi / Hotspot…</p>
+      </div>
+      <span class="badge">Offline Mesh</span>
+    </div>
+
+    <!-- TAB: NEARBY -->
+    <section id="tab-nearby">
+      <div class="card">
+        <div class="row">
+          <strong>Nearby Devices (Zero Internet)</strong>
+          <span id="peerCount" style="font-size:12px;color:var(--muted)">0 online</span>
+        </div>
+        <div id="peersList" style="margin-top:8px">
+          <p style="padding:18px 0;text-align:center">Waiting for phones or PCs on the same Wi-Fi or Hotspot…</p>
+        </div>
+      </div>
+      <div id="transfersBox" class="card hidden">
+        <strong>Transfers</strong>
+        <div id="transfersList" style="margin-top:10px"></div>
+      </div>
+    </section>
+
+    <!-- TAB: RECEIVED -->
+    <section id="tab-received" class="hidden">
+      <div class="card">
+        <strong>Received Files</strong>
+        <p style="margin-top:4px">Tap Open to launch or install any received file.</p>
+        <div id="receivedList" style="margin-top:10px">
+          <p style="padding:18px 0;text-align:center">No files received yet.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: WALKIE -->
+    <section id="tab-walkie" class="hidden">
+      <div class="card">
+        <div class="row">
+          <strong>Walkie-Talkie (Offline UDP)</strong>
+          <button id="muteBtn" class="btn btn-outline" style="padding:6px 10px;font-size:12px">Speaker On</button>
+        </div>
+        <div class="channels" id="channelsGrid"></div>
+      </div>
+      <div class="card ptt-wrap">
+        <p id="walkieStatus" style="margin-bottom:16px;font-weight:600;color:var(--text)">Channel Idle · Ready</p>
+        <button id="pttBtn" class="ptt-btn">HOLD TO TALK</button>
+        <p style="margin-top:14px">You can also hold <strong>Volume Down</strong> button to talk.</p>
+      </div>
+    </section>
+
+    <!-- TAB: SETTINGS -->
+    <section id="tab-settings" class="hidden">
+      <div class="card">
+        <strong>Device Name</strong>
+        <p style="margin:4px 0 10px">Visible to other phones and PCs on Wi-Fi / Hotspot.</p>
+        <div class="row">
+          <input id="nameInput" type="text" maxlength="64" />
+          <button id="saveNameBtn" class="btn">Save</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row">
+          <div>
+            <strong>Security Mode</strong>
+            <p>OFF = instant open sharing (no pairing code)</p>
+          </div>
+          <button id="secToggleBtn" class="btn btn-outline">OFF</button>
+        </div>
+      </div>
+      <div class="card row">
+        <div>
+          <strong>Switch Server / Cloud Mode</strong>
+          <p>Connect to Cloud P2P or a PC LAN Host</p>
+        </div>
+        <button class="btn btn-outline" onclick="window.LocalShareAndroid && window.LocalShareAndroid.openServerSwitcher()">Switch</button>
+      </div>
+    </section>
+  </div>
+
+  <nav class="nav">
+    <button class="active" data-tab="nearby">Nearby</button>
+    <button data-tab="received">Received</button>
+    <button data-tab="walkie">Walkie</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+
+  <script>
+    const bridge = window.LocalShareAndroid;
+    let currentChannel = 'ch-1';
+    let isMuted = false;
+    let securityOn = localStorage.getItem('ls_offline_sec') === '1';
+    const receivedFiles = JSON.parse(localStorage.getItem('ls_offline_rx') || '[]');
+    const transfers = {};
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function fmtBytes(b) {
+      if (!b || b <= 0) return '0 B';
+      const u = ['B','KB','MB','GB'];
+      const i = Math.min(3, Math.floor(Math.log(b)/Math.log(1024)));
+      return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + ' ' + u[i];
+    }
+
+    document.querySelectorAll('.nav button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const tab = btn.dataset.tab;
+        ['nearby','received','walkie','settings'].forEach(t => {
+          document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
+        });
+        if (bridge && bridge.setHardwarePttEnabled) {
+          bridge.setHardwarePttEnabled(tab === 'walkie');
+        }
+      };
+    });
+
+    function refreshSelf() {
+      if (!bridge || !bridge.getOfflineSelfInfoJson) return;
+      try {
+        const info = JSON.parse(bridge.getOfflineSelfInfoJson());
+        document.getElementById('selfNameTitle').textContent = info.name || 'LocalShare Offline';
+        document.getElementById('selfIpText').textContent = 'IP: ' + (info.ip || '0.0.0.0') + ' · Port ' + info.httpPort;
+        document.getElementById('nameInput').value = info.name || '';
+      } catch {}
+    }
+
+    function renderPeers(peers) {
+      const list = document.getElementById('peersList');
+      document.getElementById('peerCount').textContent = peers.length + ' online';
+      if (!peers.length) {
+        list.innerHTML = '<p style="padding:18px 0;text-align:center">Waiting for phones or PCs on the same Wi-Fi or Hotspot…</p>';
+        return;
+      }
+      list.innerHTML = peers.map(p => `
+        <div class="peer">
+          <div>
+            <div style="font-weight:700;font-size:14px">${esc(p.name)}</div>
+            <div style="font-size:12px;color:var(--muted)">${esc(p.os)} · ${esc(p.ip)}</div>
+          </div>
+          <button class="btn" onclick="sendTo('${esc(p.ip)}', ${p.httpPort}, '${esc(p.name)}')">Send Files</button>
+        </div>
+      `).join('');
+    }
+
+    window.sendTo = (ip, port, name) => {
+      if (bridge && bridge.pickAndSendFilesToPeer) {
+        bridge.pickAndSendFilesToPeer(ip, port, name);
+      }
+    };
+
+    window.__onOfflinePeersChanged = (jsonStr) => {
+      try { renderPeers(JSON.parse(jsonStr)); } catch {}
+    };
+
+    window.__onOfflineSendProgress = (id, name, sent, total, status, err) => {
+      transfers[id] = { id, name, sent, total, status, err };
+      const box = document.getElementById('transfersBox');
+      box.classList.remove('hidden');
+      const items = Object.values(transfers).reverse().slice(0, 6);
+      document.getElementById('transfersList').innerHTML = items.map(t => {
+        const pct = t.total > 0 ? Math.min(100, Math.round((t.sent / t.total) * 100)) : (t.status === 'completed' ? 100 : 0);
+        return `
+          <div style="margin-bottom:10px">
+            <div class="row" style="font-size:13px">
+              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</span>
+              <span style="color:var(--muted)">${t.status === 'completed' ? 'Sent ✓' : t.status === 'failed' ? 'Failed' : pct + '%'}</span>
+            </div>
+            <div class="prog"><div style="width:${pct}%"></div></div>
+          </div>
+        `;
+      }).join('');
+    };
+
+    function renderReceived() {
+      const el = document.getElementById('receivedList');
+      if (!receivedFiles.length) {
+        el.innerHTML = '<p style="padding:18px 0;text-align:center">No files received yet.</p>';
+        return;
+      }
+      el.innerHTML = receivedFiles.map((f, idx) => `
+        <div class="peer">
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.savedName)}</div>
+            <div style="font-size:12px;color:var(--muted)">From ${esc(f.senderName)} · ${fmtBytes(f.size)}</div>
+          </div>
+          <button class="btn btn-green" onclick="openRx(${idx})">Open</button>
+        </div>
+      `).join('');
+    }
+
+    window.openRx = (idx) => {
+      const f = receivedFiles[idx];
+      if (f && bridge && bridge.openSavedFile) {
+        bridge.openSavedFile(f.uri || f.savedName, f.mimeType || 'application/octet-stream');
+      }
+    };
+
+    window.__onOfflineFileReceived = (savedName, uri, mimeType, size, senderName) => {
+      receivedFiles.unshift({ savedName, uri, mimeType, size, senderName, ts: Date.now() });
+      if (receivedFiles.length > 50) receivedFiles.length = 50;
+      localStorage.setItem('ls_offline_rx', JSON.stringify(receivedFiles));
+      renderReceived();
+      document.querySelector('[data-tab="received"]').click();
+    };
+
+    // Walkie channels
+    const grid = document.getElementById('channelsGrid');
+    for (let i = 1; i <= 8; i++) {
+      const ch = 'ch-' + i;
+      const b = document.createElement('button');
+      b.className = 'ch-btn' + (ch === currentChannel ? ' active' : '');
+      b.textContent = 'CH ' + i;
+      b.onclick = () => {
+        currentChannel = ch;
+        document.querySelectorAll('.ch-btn').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        bridge?.setOfflineWalkieChannel?.(ch);
+      };
+      grid.appendChild(b);
+    }
+
+    const pttBtn = document.getElementById('pttBtn');
+    function startTalk() {
+      if (!bridge?.startOfflineWalkiePtt) return;
+      if (bridge.startOfflineWalkiePtt(currentChannel)) {
+        pttBtn.classList.add('talking');
+        pttBtn.textContent = 'TRANSMITTING';
+        document.getElementById('walkieStatus').textContent = 'ON AIR · ' + currentChannel.toUpperCase();
+      }
+    }
+    function stopTalk() {
+      bridge?.stopOfflineWalkiePtt?.();
+      pttBtn.classList.remove('talking');
+      pttBtn.textContent = 'HOLD TO TALK';
+      document.getElementById('walkieStatus').textContent = 'Channel Idle · Ready';
+    }
+    pttBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); startTalk(); });
+    pttBtn.addEventListener('pointerup', stopTalk);
+    pttBtn.addEventListener('pointercancel', stopTalk);
+    window.__onHardwarePtt = (pressed) => { if (pressed) startTalk(); else stopTalk(); };
+
+    window.__onOfflineWalkieSpeaker = (ch, speakerName) => {
+      if (ch !== currentChannel) return;
+      document.getElementById('walkieStatus').textContent = speakerName
+        ? speakerName + ' is speaking…'
+        : 'Channel Idle · Ready';
+    };
+
+    document.getElementById('muteBtn').onclick = () => {
+      isMuted = !isMuted;
+      bridge?.setOfflineWalkieMuted?.(isMuted);
+      document.getElementById('muteBtn').textContent = isMuted ? 'Muted' : 'Speaker On';
+    };
+
+    document.getElementById('saveNameBtn').onclick = () => {
+      const val = document.getElementById('nameInput').value.trim();
+      if (val && bridge?.setOfflineDeviceName) {
+        bridge.setOfflineDeviceName(val);
+        refreshSelf();
+      }
+    };
+
+    const secBtn = document.getElementById('secToggleBtn');
+    function updateSecBtn() { secBtn.textContent = securityOn ? 'ON' : 'OFF'; }
+    updateSecBtn();
+    secBtn.onclick = () => {
+      securityOn = !securityOn;
+      localStorage.setItem('ls_offline_sec', securityOn ? '1' : '0');
+      updateSecBtn();
+    };
+
+    refreshSelf();
+    renderReceived();
+    if (bridge?.getOfflinePeersJson) {
+      try { renderPeers(JSON.parse(bridge.getOfflinePeersJson())); } catch {}
+    }
+    setInterval(() => {
+      if (bridge?.getOfflinePeersJson) {
+        try { renderPeers(JSON.parse(bridge.getOfflinePeersJson())); } catch {}
+      }
+    }, 2500);
+  </script>
+</body>
+</html>

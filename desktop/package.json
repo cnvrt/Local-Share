@@ -1,0 +1,54 @@
+{
+  "name": "localshare-desktop",
+  "version": "1.0.0",
+  "description": "LocalShare Offline Desktop App (Windows, Linux, macOS)",
+  "main": "main.js",
+  "scripts": {
+    "prepare-server": "node scripts/prepare-server.mjs",
+    "start": "electron .",
+    "build:win": "node scripts/prepare-server.mjs && electron-builder --win",
+    "build:linux": "node scripts/prepare-server.mjs && electron-builder --linux",
+    "build:mac": "node scripts/prepare-server.mjs && electron-builder --mac"
+  },
+  "devDependencies": {
+    "electron": "^35.1.2",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.2"
+  },
+  "build": {
+    "appId": "com.localshare.desktop",
+    "productName": "LocalShare",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "app-bundle/**/*"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "app-bundle/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "signAndEditExecutable": false,
+      "artifactName": "LocalShare-Windows.${ext}"
+    },
+    "linux": {
+      "target": ["AppImage", "deb"],
+      "category": "Network",
+      "artifactName": "LocalShare-Linux.${ext}"
+    },
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.utilities",
+      "artifactName": "LocalShare-macOS.${ext}"
+    }
+  }
+}

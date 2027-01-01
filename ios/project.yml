@@ -1,0 +1,19 @@
+name: LocalShare
+options:
+  bundleIdPrefix: com.localshare
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  LocalShare:
+    type: application
+    platform: iOS
+    sources:
+      - LocalShare
+    info:
+      path: LocalShare/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.localshare.ios
+        SWIFT_VERSION: "5.9"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"

@@ -5,10 +5,12 @@ import { LocalShareDatabase } from './db/sqlite';
 import { DeviceRegistry } from './discovery/deviceRegistry';
 import { MdnsDiscoveryService } from './discovery/mdns';
 import { NetworkInterfaceManager } from './discovery/networkInterfaces';
+import { UdpPeerMesh } from './discovery/udpPeerMesh';
 import { SlidingWindowRateLimiter } from './middleware/rateLimit';
 import { PairingManager } from './security/pairing';
 import { TransferTokenManager } from './security/tokens';
 import { TransferManager } from './transfer/transferManager';
+import { UdpWalkieBridge } from './walkie/udpWalkieBridge';
 
 export interface ServerServices {
   hostId: string;
@@ -23,6 +25,8 @@ export interface ServerServices {
   tokenManager: TransferTokenManager;
   pairingManager: PairingManager;
   transferManager: TransferManager;
+  udpMesh: UdpPeerMesh;
+  udpWalkie: UdpWalkieBridge;
   io: SocketIOServer | null;
 }
 
@@ -54,6 +58,30 @@ export function initServerServices(port: number): ServerServices {
 
   mdns.start(hostName, networkManager.getActiveLanIp());
 
+  let servicesRef: ServerServices;
+  const udpMesh = new UdpPeerMesh({
+    hostId,
+    hostName,
+    httpPort: port,
+    networkManager,
+    onPeersChanged: () => {
+      if (servicesRef?.io) {
+        servicesRef.io.emit('devices:list', [
+          ...registry.listDevices(),
+          ...udpMesh.getPeers(),
+        ]);
+      }
+    },
+  });
+  const udpWalkie = new UdpWalkieBridge({
+    hostId,
+    udpMesh,
+    getIo: () => servicesRef?.io ?? null,
+  });
+
+  udpMesh.start();
+  udpWalkie.start();
+
   const services: ServerServices = {
     hostId,
     hostName,
@@ -67,8 +95,11 @@ export function initServerServices(port: number): ServerServices {
     tokenManager,
     pairingManager,
     transferManager,
+    udpMesh,
+    udpWalkie,
     io: null,
   };
+  servicesRef = services;
 
   globalThis.__localShareServices = services;
   return services;

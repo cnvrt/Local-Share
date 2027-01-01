@@ -17,15 +17,19 @@ import {
 } from '@/lib/validation/schemas';
 import type { WalkieChannel, WalkieMember, WalkieSpeakerState } from '@/types';
 import type { DeviceRegistry } from '../discovery/deviceRegistry';
+import type { UdpPeerMesh } from '../discovery/udpPeerMesh';
 import { isLanAddress } from '../middleware/lanGuard';
 import type { SlidingWindowRateLimiter } from '../middleware/rateLimit';
 import type { TransferManager } from '../transfer/transferManager';
+import type { UdpWalkieBridge } from '../walkie/udpWalkieBridge';
 
 export function attachSocketServer(params: {
   httpServer: HttpServer;
   registry: DeviceRegistry;
   transferManager: TransferManager;
   rateLimiter: SlidingWindowRateLimiter;
+  udpMesh?: UdpPeerMesh;
+  udpWalkie?: UdpWalkieBridge;
 }): SocketIOServer {
   const io = new SocketIOServer(params.httpServer, {
     path: '/ws/socket.io',
@@ -99,11 +103,18 @@ export function attachSocketServer(params: {
         remoteIp,
       });
 
-      ack?.({ ok: true, self: device, devices: params.registry.listDevices() });
-      io.emit('devices:list', params.registry.listDevices());
+      const allDevices = [
+        ...params.registry.listDevices(),
+        ...(params.udpMesh?.getPeers() ?? []),
+      ];
+      ack?.({ ok: true, self: device, devices: allDevices });
+      io.emit('devices:list', allDevices);
       void params.registry.tryResolvePeerHostname(device.id, (updated) => {
         io.emit('device:updated', updated);
-        io.emit('devices:list', params.registry.listDevices());
+        io.emit('devices:list', [
+          ...params.registry.listDevices(),
+          ...(params.udpMesh?.getPeers() ?? []),
+        ]);
       });
     });
 
@@ -364,6 +375,7 @@ export function attachSocketServer(params: {
           io.to(sid).emit('walkie:speaker', { channel, speaker });
         }
       }
+      params.udpWalkie?.broadcastStart(channel, dev.name);
       ack?.({ ok: true, speaker });
     });
 
@@ -395,6 +407,7 @@ export function attachSocketServer(params: {
           io.to(sid).emit('walkie:audio-chunk', payload);
         }
       }
+      params.udpWalkie?.broadcastPcmBase64(channel, dev.name, pcmBase64);
     });
 
     socket.on('walkie:ptt-stop', (raw) => {
@@ -413,6 +426,7 @@ export function attachSocketServer(params: {
             io.to(sid).emit('walkie:speaker', { channel, speaker: null });
           }
         }
+        params.udpWalkie?.broadcastStop(channel, dev.name);
       }
     });
 
@@ -431,7 +445,10 @@ export function attachSocketServer(params: {
           broadcastWalkieState(ch);
         }
         io.emit('device:offline', { deviceId: result.deviceId });
-        io.emit('devices:list', params.registry.listDevices());
+        io.emit('devices:list', [
+          ...params.registry.listDevices(),
+          ...(params.udpMesh?.getPeers() ?? []),
+        ]);
       }
     });
   });

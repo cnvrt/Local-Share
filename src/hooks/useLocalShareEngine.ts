@@ -15,6 +15,7 @@ import type {
 } from '@/types';
 import {
   getAndroidBridge,
+  getDesktopBridge,
   openReceivedFile,
 } from '@/lib/networking/androidBridge';
 import {
@@ -1107,6 +1108,68 @@ export function useLocalShareEngine(): void {
         }
       );
 
+      client.on(
+        'transfer:peer-received',
+        (payload: {
+          groupId: string;
+          fileId: string;
+          fileName: string;
+          savedFileName: string;
+          savedPath: string;
+          fileSize: number;
+          mimeType: string;
+          senderId: string;
+          senderName: string;
+          receiverId: string;
+          receiverName: string;
+          checksum: string;
+          startedAt: number;
+          completedAt: number;
+        }) => {
+          const st = useLocalShareStore.getState();
+          st.upsertTransfer({
+            groupId: payload.groupId,
+            fileId: payload.fileId,
+            fileName: payload.fileName,
+            sanitizedName: payload.savedFileName,
+            savedFileName: payload.savedFileName,
+            savedPath: payload.savedPath,
+            fileSize: payload.fileSize,
+            mimeType: payload.mimeType,
+            isExecutableWarning: false,
+            senderId: payload.senderId,
+            senderName: payload.senderName,
+            receiverId: payload.receiverId,
+            receiverName: payload.receiverName,
+            direction: 'received',
+            status: 'completed',
+            transportMode: 'lan-direct',
+            bytesTransferred: payload.fileSize,
+            totalBytes: payload.fileSize,
+            speedBps: 0,
+            etaSeconds: 0,
+            progress: 100,
+            serverChecksum: payload.checksum,
+            checksumVerified: true,
+            createdAt: payload.startedAt,
+            completedAt: payload.completedAt,
+          });
+          st.pushToast({
+            title: `Received ${payload.savedFileName}`,
+            description: `From ${payload.senderName}`,
+            variant: 'success',
+            actionLabel: getDesktopBridge() ? 'Open' : undefined,
+            onAction: () => {
+              openReceivedFile({
+                savedPath: payload.savedPath,
+                savedName: payload.savedFileName,
+                mimeType: payload.mimeType,
+              });
+            },
+          });
+        }
+      );
+
       client.connect();
 
       pingInterval = setInterval(() => {
@@ -1152,7 +1215,89 @@ export async function sendFilesToDevices(params: {
   }
 
   const now = Date.now();
-  for (const targetId of params.targetDeviceIds) {
+  const meshTargets = params.targetDeviceIds.filter((id) => {
+    const dev = st.devices.find((d) => d.id === id);
+    return Boolean(dev?.isMeshPeer);
+  });
+  const socketTargets = params.targetDeviceIds.filter((id) => !meshTargets.includes(id));
+
+  // Direct stream to standalone offline mesh peers (Android/iOS/Desktop) via local proxy
+  for (const targetId of meshTargets) {
+    const target = st.devices.find((d) => d.id === targetId);
+    for (const item of params.files) {
+      st.upsertTransfer({
+        groupId,
+        fileId: item.fileId,
+        fileName: item.file.name,
+        sanitizedName: item.sanitizedName,
+        fileSize: item.file.size,
+        mimeType: item.file.type || 'application/octet-stream',
+        isExecutableWarning: item.isExecutableWarning,
+        senderId: st.settings.deviceId,
+        senderName: st.settings.deviceName,
+        receiverId: targetId,
+        receiverName: target?.name ?? 'Offline Peer',
+        direction: 'sent',
+        status: 'transferring',
+        transportMode: 'lan-direct',
+        bytesTransferred: 0,
+        totalBytes: item.file.size,
+        speedBps: 0,
+        etaSeconds: null,
+        progress: 0,
+        createdAt: now,
+      });
+
+      const qs = new URLSearchParams({
+        targetDeviceId: targetId,
+        name: item.file.name,
+        size: String(item.file.size),
+        mimeType: item.file.type || 'application/octet-stream',
+        senderId: st.settings.deviceId,
+        senderName: st.settings.deviceName,
+        groupId,
+        fileId: item.fileId,
+      });
+      void uploadFileLivePipe(
+        item.file,
+        `/api/peer/proxy-send?${qs.toString()}`,
+        (sent, total) => {
+          useLocalShareStore
+            .getState()
+            .patchTransfer(groupId, item.fileId, targetId, {
+              bytesTransferred: sent,
+              totalBytes: total,
+              progress: total > 0 ? Math.min(100, (sent / total) * 100) : 100,
+            });
+        }
+      ).then((res) => {
+        useLocalShareStore
+          .getState()
+          .patchTransfer(groupId, item.fileId, targetId, {
+            status: 'completed',
+            progress: 100,
+            serverChecksum: res.serverChecksum,
+            senderChecksum: res.senderChecksum,
+            checksumVerified: true,
+            completedAt: Date.now(),
+          });
+      }).catch((err) => {
+        useLocalShareStore
+          .getState()
+          .patchTransfer(groupId, item.fileId, targetId, {
+            status: 'failed',
+            errorMessage: err instanceof Error ? err.message : 'Peer transfer failed',
+          });
+      });
+    }
+  }
+
+  if (socketTargets.length === 0) {
+    st.clearSelectedFiles();
+    return { ok: true };
+  }
+
+  for (const targetId of socketTargets) {
     const target = st.devices.find((d) => d.id === targetId);
     for (const item of params.files) {
       st.upsertTransfer({
@@ -1185,7 +1330,7 @@ export async function sendFilesToDevices(params: {
       'transfer:offer',
       {
         groupId,
-        targetDeviceIds: params.targetDeviceIds,
+        targetDeviceIds: socketTargets,
         transportMode: requestedMode,
         files: params.files.map((f) => ({
           fileId: f.fileId,

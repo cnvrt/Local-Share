@@ -12,7 +12,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { TransferFileState } from '@/types';
-import { getAndroidBridge, openReceivedFile } from '@/lib/networking/androidBridge';
+import {
+  getAndroidBridge,
+  getDesktopBridge,
+  openReceivedFile,
+} from '@/lib/networking/androidBridge';
 import { formatBytes, formatEta, formatSpeed } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -69,6 +73,7 @@ export function TransferProgressCard({ transfer }: { transfer: TransferFileState
     transfer.status === 'completed' &&
     Boolean(
       transfer.savedUri ||
+        (transfer.savedPath && getDesktopBridge()) ||
         transfer.previewUrl ||
         (transfer.savedFileName && getAndroidBridge()) ||
         getAndroidBridge()
@@ -121,6 +126,7 @@ export function TransferProgressCard({ transfer }: { transfer: TransferFileState
                 openReceivedFile({
                   uri: transfer.savedUri,
                   savedName: displayName,
+                  savedPath: transfer.savedPath,
                   mimeType: transfer.mimeType,
                   previewUrl: transfer.previewUrl,
                 })

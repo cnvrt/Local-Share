@@ -201,7 +201,7 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      {/* Android App & History Quick Links */}
+      {/* Android & Cross-Platform Apps */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Card className="p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -209,15 +209,24 @@ export default function SettingsPage() {
               <Smartphone className="h-5 w-5" />
             </div>
             <div>
-              <p className="text-sm font-semibold">Android App (.apk)</p>
+              <p className="text-sm font-semibold">Offline Apps (All Platforms)</p>
               <p className="text-xs text-slate-500 dark:text-zinc-400">
-                Native LAN auto-discovery &amp; Walkie mic
+                Android APK · Windows · Linux · macOS · iOS
               </p>
             </div>
           </div>
-          <a href="/LocalShare.apk" download="LocalShare.apk">
-            <Button size="sm" variant="outline">Download</Button>
-          </a>
+          <div className="flex items-center gap-1.5">
+            <a href="/LocalShare.apk" download="LocalShare.apk">
+              <Button size="sm" variant="outline">Android</Button>
+            </a>
+            <a
+              href="https://github.com/cnvrt/Local-Share/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Button size="sm" variant="ghost">Desktop/iOS</Button>
+            </a>
+          </div>
         </Card>
 
         <Card className="p-4 flex items-center justify-between gap-3">
