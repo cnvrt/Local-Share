@@ -27,6 +27,11 @@ if (!fs.existsSync(standaloneDir)) {
 
 fs.cpSync(standaloneDir, bundleDir, { recursive: true });
 
+const nextPkgPath = path.join(bundleDir, 'node_modules', 'next', 'package.json');
+if (!fs.existsSync(nextPkgPath)) {
+  throw new Error(`Missing Next.js runtime in ${bundleDir}/node_modules/next`);
+}
+
 const staticSrc = path.join(rootDir, '.next', 'static');
 const staticDest = path.join(bundleDir, '.next', 'static');
 if (fs.existsSync(staticSrc)) {
@@ -48,7 +53,7 @@ await esbuild.build({
   target: 'node22',
   format: 'cjs',
   outfile: path.join(bundleDir, 'server.cjs'),
-  external: ['next', 'bonjour-service', 'node:sqlite'],
+  external: ['next', 'node:sqlite'],
   alias: {
     '@': path.join(rootDir, 'src'),
   },

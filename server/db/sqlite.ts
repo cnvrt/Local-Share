@@ -14,7 +14,7 @@ export class LocalShareDatabase {
   public readonly dataDir: string;
   public readonly tempDir: string;
 
-  constructor(baseDir = process.cwd()) {
+  constructor(baseDir = process.env.LOCALSHARE_DATA_DIR || process.cwd()) {
     this.dataDir = path.join(baseDir, 'data');
     this.tempDir = path.join(this.dataDir, 'tmp');
     fs.mkdirSync(this.dataDir, { recursive: true });

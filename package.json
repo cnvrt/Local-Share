@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "node": ">=22.0.0"
+    "node": "22.x"
   },
   "description": "LocalShare — Private Local Network File Sharing Web Application",
   "scripts": {

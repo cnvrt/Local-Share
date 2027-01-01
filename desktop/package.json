@@ -2,8 +2,11 @@
   "name": "localshare-desktop",
   "version": "1.0.0",
   "description": "LocalShare Offline Desktop App (Windows, Linux, macOS)",
+  "homepage": "https://github.com/cnvrt/Local-Share",
+  "author": "LocalShare <localshare@users.noreply.github.com>",
   "main": "main.js",
   "scripts": {
+    "generate-icons": "node scripts/generate-icons.mjs",
     "prepare-server": "node scripts/prepare-server.mjs",
     "start": "electron .",
     "build:win": "node scripts/prepare-server.mjs && electron-builder --win",
@@ -13,40 +16,60 @@
   "devDependencies": {
     "electron": "^35.1.2",
     "electron-builder": "^25.1.8",
-    "esbuild": "^0.25.2"
+    "esbuild": "^0.25.2",
+    "rcedit": "^4.0.1"
   },
   "build": {
     "appId": "com.localshare.desktop",
     "productName": "LocalShare",
+    "icon": "assets/icon.png",
     "directories": {
       "output": "release"
     },
     "files": [
       "main.js",
       "preload.js",
-      "app-bundle/**/*"
+      "assets/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "app-bundle",
+        "to": "app-bundle",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "asar": true,
-    "asarUnpack": [
-      "app-bundle/**/*"
-    ],
+    "afterPack": "scripts/after-pack.js",
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "signAndEditExecutable": false,
       "artifactName": "LocalShare-Windows.${ext}"
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "icon": "assets/icon.png",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "category": "Network",
+      "maintainer": "LocalShare <localshare@users.noreply.github.com>",
       "artifactName": "LocalShare-Linux.${ext}"
     },
     "mac": {
-      "target": ["dmg"],
+      "icon": "assets/icon.png",
+      "target": [
+        "dmg"
+      ],
       "category": "public.app-category.utilities",
       "artifactName": "LocalShare-macOS.${ext}"
     }

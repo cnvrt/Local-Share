@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import next from 'next';
 import { enforceLanGuard } from './middleware/lanGuard';
 import { initServerServices } from './services';
@@ -15,7 +17,31 @@ const port = Number(process.env.PORT) || 3000;
 async function main() {
   const services = initServerServices(port);
 
-  const app = next({ dev, hostname, port });
+  let standaloneConfig: Record<string, unknown> | undefined;
+  if (isProd && !process.env.__NEXT_PRIVATE_STANDALONE_CONFIG) {
+    const rsfPath = path.join(process.cwd(), '.next', 'required-server-files.json');
+    if (fs.existsSync(rsfPath)) {
+      try {
+        const rsf = JSON.parse(fs.readFileSync(rsfPath, 'utf8')) as {
+          config?: Record<string, unknown>;
+        };
+        if (rsf?.config && rsf.config.output === 'standalone') {
+          standaloneConfig = rsf.config;
+          process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(rsf.config);
+        }
+      } catch {
+        // fallback to default next config loading
+      }
+    }
+  }
+
+  const app = next({
+    dev,
+    hostname,
+    port,
+    dir: process.cwd(),
+    ...(standaloneConfig ? { conf: standaloneConfig as never } : {}),
+  });
   const handle = app.getRequestHandler();
 
   await app.prepare();
