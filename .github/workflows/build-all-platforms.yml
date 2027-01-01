@@ -64,9 +64,8 @@ jobs:
             desktop/release/*.AppImage
             desktop/release/*.deb
 
-  build-macos:
-    needs: [build-ios]
-    runs-on: macos-latest
+  build-apple:
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -75,18 +74,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm --prefix desktop ci
-      - run: npm --prefix desktop run build:mac
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LocalShare-macOS-DMG
-          path: desktop/release/*.dmg
-
-  build-ios:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
+      - name: Build macOS DMG
+        run: |
+          npm ci
+          npm --prefix desktop ci
+          npm --prefix desktop run build:mac
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode Project & Build Unsigned iOS App
@@ -98,24 +90,32 @@ jobs:
         run: zip -r LocalShare-iOS-Source.zip ios -x "ios/build/*"
       - uses: actions/upload-artifact@v4
         with:
+          name: LocalShare-macOS-DMG
+          path: desktop/release/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
           name: LocalShare-iOS-Source
           path: LocalShare-iOS-Source.zip
 
   publish-release:
-    needs: [build-android, build-windows, build-linux, build-macos, build-ios]
+    needs: [build-android, build-windows, build-linux, build-apple]
     if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
       - name: Normalize Release Asset Names
         run: |
-          ls -la release-assets
           if [ -f release-assets/app-debug.apk ]; then
             mv release-assets/app-debug.apk release-assets/LocalShare.apk
           fi
+          if [ ! -f release-assets/LocalShare-iOS-Source.zip ]; then
+            zip -r release-assets/LocalShare-iOS-Source.zip ios -x "ios/build/*"
+          fi
+          ls -lh release-assets
       - name: Publish to GitHub Release (latest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
