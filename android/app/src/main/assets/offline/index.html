@@ -71,6 +71,23 @@
       </div>
     </section>
 
+    <!-- TAB: CHAT -->
+    <section id="tab-chat" class="hidden">
+      <div class="card">
+        <div class="row">
+          <strong>Offline Chat (Wi-Fi / Hotspot)</strong>
+          <span style="font-size:12px;color:var(--green)">Zero Internet</span>
+        </div>
+        <div id="chatMessagesBox" style="margin-top:12px;max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0">
+          <p style="padding:20px 0;text-align:center">Messages sent here go directly to all nearby devices on your Wi-Fi / Hotspot.</p>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <input id="chatInput" type="text" placeholder="Type a message…" />
+          <button id="chatSendBtn" class="btn btn-green">Send</button>
+        </div>
+      </div>
+    </section>
+
     <!-- TAB: WALKIE -->
     <section id="tab-walkie" class="hidden">
       <div class="card">
@@ -119,6 +136,7 @@
   <nav class="nav">
     <button class="active" data-tab="nearby">Nearby</button>
     <button data-tab="received">Received</button>
+    <button data-tab="chat">Chat</button>
     <button data-tab="walkie">Walkie</button>
     <button data-tab="settings">Settings</button>
   </nav>
@@ -147,7 +165,7 @@
         document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         const tab = btn.dataset.tab;
-        ['nearby','received','walkie','settings'].forEach(t => {
+        ['nearby','received','chat','walkie','settings'].forEach(t => {
           document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
         });
         if (bridge && bridge.setHardwarePttEnabled) {
@@ -309,6 +327,42 @@
       securityOn = !securityOn;
       localStorage.setItem('ls_offline_sec', securityOn ? '1' : '0');
       updateSecBtn();
+    };
+
+    const offlineChat = JSON.parse(localStorage.getItem('ls_offline_chat') || '[]');
+    function renderOfflineChat() {
+      const box = document.getElementById('chatMessagesBox');
+      if (!offlineChat.length) {
+        box.innerHTML = '<p style="padding:20px 0;text-align:center">Messages sent here go directly to all nearby devices on your Wi-Fi / Hotspot.</p>';
+        return;
+      }
+      box.innerHTML = offlineChat.map(m => `
+        <div style="align-self:${m.mine ? 'flex-end' : 'flex-start'};max-width:82%;padding:8px 12px;border-radius:14px;background:${m.mine ? '#059669' : '#1f1f26'};color:#fff;font-size:13px">
+          ${m.mine ? '' : '<div style="font-size:11px;font-weight:700;color:#60a5fa;margin-bottom:2px">' + esc(m.senderName) + '</div>'}
+          <div>${esc(m.text)}</div>
+        </div>
+      `).join('');
+      box.scrollTop = box.scrollHeight;
+    }
+    renderOfflineChat();
+
+    document.getElementById('chatSendBtn').onclick = () => {
+      const inp = document.getElementById('chatInput');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      inp.value = '';
+      offlineChat.push({ id: String(Date.now()), senderName: 'You', text: txt, mine: true });
+      if (offlineChat.length > 100) offlineChat.shift();
+      localStorage.setItem('ls_offline_chat', JSON.stringify(offlineChat));
+      renderOfflineChat();
+      bridge?.sendOfflineChat?.('*', 53318, txt);
+    };
+
+    window.__onOfflineChatMessage = (id, senderId, senderName, text, ts) => {
+      offlineChat.push({ id, senderName, text, mine: false, ts });
+      if (offlineChat.length > 100) offlineChat.shift();
+      localStorage.setItem('ls_offline_chat', JSON.stringify(offlineChat));
+      renderOfflineChat();
     };
 
     refreshSelf();

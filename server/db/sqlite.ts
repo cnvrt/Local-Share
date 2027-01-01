@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
+  ChatMessage,
+  ChatMessageStatus,
+  ChatScope,
   DeviceType,
   HistoryRecord,
   PairedDeviceRecord,
@@ -69,6 +72,25 @@ export class LocalShareDatabase {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS chat_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        room_code TEXT,
+        sender_id TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        sender_type TEXT NOT NULL,
+        recipient_id TEXT,
+        text TEXT NOT NULL,
+        reply_to_json TEXT,
+        attachment_json TEXT,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_chat_conv_time
+        ON chat_messages(conversation_id, created_at DESC);
     `);
   }
 
@@ -246,6 +268,86 @@ export class LocalShareDatabase {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `);
     stmt.run(key, value);
+  }
+
+  public saveChatMessage(msg: ChatMessage): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO chat_messages (
+        id, conversation_id, scope, room_code, sender_id, sender_name,
+        sender_type, recipient_id, text, reply_to_json, attachment_json,
+        status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        status = excluded.status
+    `);
+    stmt.run(
+      msg.id,
+      msg.conversationId,
+      msg.scope,
+      msg.roomCode ?? null,
+      msg.senderId,
+      msg.senderName,
+      msg.senderType,
+      msg.recipientId ?? null,
+      msg.text,
+      msg.replyTo ? JSON.stringify(msg.replyTo) : null,
+      msg.attachment ? JSON.stringify(msg.attachment) : null,
+      msg.status,
+      msg.createdAt
+    );
+  }
+
+  public getChatMessages(conversationId?: string, limit = 150): ChatMessage[] {
+    const capped = Math.min(Math.max(limit, 1), 500);
+    const stmt = conversationId
+      ? this.db.prepare(`
+          SELECT * FROM chat_messages
+          WHERE conversation_id = ?
+          ORDER BY created_at DESC
+          LIMIT ?
+        `)
+      : this.db.prepare(`
+          SELECT * FROM chat_messages
+          ORDER BY created_at DESC
+          LIMIT ?
+        `);
+    const rows = (
+      conversationId ? stmt.all(conversationId, capped) : stmt.all(capped)
+    ) as Array<Record<string, unknown>>;
+
+    return rows
+      .map((row) => ({
+        id: String(row.id),
+        conversationId: String(row.conversation_id),
+        scope: String(row.scope) as ChatScope,
+        roomCode: row.room_code == null ? null : String(row.room_code),
+        senderId: String(row.sender_id),
+        senderName: String(row.sender_name),
+        senderType: String(row.sender_type) as DeviceType,
+        recipientId: row.recipient_id == null ? null : String(row.recipient_id),
+        text: String(row.text),
+        replyTo: row.reply_to_json ? JSON.parse(String(row.reply_to_json)) : null,
+        attachment: row.attachment_json ? JSON.parse(String(row.attachment_json)) : null,
+        status: String(row.status) as ChatMessageStatus,
+        createdAt: Number(row.created_at),
+      }))
+      .reverse();
+  }
+
+  public markChatMessagesRead(messageIds: string[]): void {
+    if (messageIds.length === 0) return;
+    const stmt = this.db.prepare(`UPDATE chat_messages SET status = 'read' WHERE id = ?`);
+    for (const id of messageIds) {
+      stmt.run(id);
+    }
+  }
+
+  public clearChatMessages(conversationId?: string): void {
+    if (conversationId) {
+      this.db.prepare('DELETE FROM chat_messages WHERE conversation_id = ?').run(conversationId);
+    } else {
+      this.db.exec('DELETE FROM chat_messages;');
+    }
   }
 
   public close(): void {

@@ -159,3 +159,51 @@ export const walkieAudioChunkSchema = z.object({
 export const walkiePttStopSchema = z.object({
   channel: walkieChannelSchema,
 });
+
+export const chatScopeSchema = z.enum(['local-room', 'global-room', 'direct']);
+
+export const chatSendSchema = z.object({
+  id: z.string().min(4).max(80).optional(),
+  scope: chatScopeSchema,
+  roomCode: z.string().trim().max(40).nullable().optional(),
+  recipientId: z.string().min(4).max(80).nullable().optional(),
+  text: z.string().trim().min(1).max(4000),
+  replyTo: z
+    .object({
+      id: z.string().min(4).max(80),
+      senderName: z.string().trim().min(1).max(80),
+      text: z.string().max(400),
+    })
+    .nullable()
+    .optional(),
+  attachment: z
+    .object({
+      fileName: z.string().min(1).max(260),
+      fileSize: z.number().int().min(0),
+      mimeType: z.string().max(160),
+    })
+    .nullable()
+    .optional(),
+});
+
+export const chatTypingSchema = z.object({
+  scope: chatScopeSchema,
+  roomCode: z.string().trim().max(40).nullable().optional(),
+  recipientId: z.string().min(4).max(80).nullable().optional(),
+  isTyping: z.boolean(),
+});
+
+export const chatReadSchema = z.object({
+  conversationId: z.string().min(1).max(160),
+  messageIds: z.array(z.string().min(4).max(80)).max(100),
+  senderId: z.string().min(4).max(80),
+});
+
+export const chatJoinGlobalSchema = z.object({
+  roomCode: z
+    .string()
+    .trim()
+    .min(2)
+    .max(32)
+    .transform((s) => s.toUpperCase().replace(/[^A-Z0-9_-]/g, '')),
+});

@@ -16,10 +16,14 @@ import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -106,6 +110,57 @@ class AndroidAudioBridge(
 
     private val activeSaves = ConcurrentHashMap<String, OutputFileTarget>()
     private val savedUriByName = ConcurrentHashMap<String, Pair<Uri, String>>()
+    private val chatExecutor = Executors.newCachedThreadPool()
+
+    @JavascriptInterface
+    fun sendOfflineChat(peerIp: String, peerPort: Int, text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val b = offlineBeacon ?: return
+        val msgId = UUID.randomUUID().toString()
+        val payload = JSONObject()
+            .put("id", msgId)
+            .put("senderId", offlineSelfId)
+            .put("senderName", b.getDeviceName())
+            .put("senderType", "mobile")
+            .put("text", trimmed)
+            .put("createdAt", System.currentTimeMillis())
+            .toString()
+
+        chatExecutor.execute {
+            val targets = mutableListOf<Pair<String, Int>>()
+            if (peerIp == "*") {
+                try {
+                    val arr = JSONArray(b.getPeersJson())
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val ip = obj.optString("ip", "")
+                        val port = obj.optInt("httpPort", 53318)
+                        if (ip.isNotEmpty()) targets.add(ip to port)
+                    }
+                } catch (_: Exception) {
+                }
+            } else {
+                targets.add(peerIp to (if (peerPort > 0) peerPort else 53318))
+            }
+
+            for ((ip, port) in targets) {
+                try {
+                    val conn = (URL("http://$ip:$port/api/peer/chat").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 2500
+                        readTimeout = 2500
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                    }
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    conn.responseCode
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
 
     @JavascriptInterface
     fun isAndroidApp(): Boolean = true

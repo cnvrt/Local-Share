@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getCache, type WebSocket } from '@vercel/functions';
 import QRCode from 'qrcode';
 import type {
+  ChatMessage,
   DeviceType,
   PairingCreateResponse,
   PeerDevice,
@@ -12,6 +13,10 @@ import type {
 } from '@/types';
 import { isPotentiallyDangerousFile, sanitizeFilename } from '@/lib/security/sanitize';
 import {
+  chatJoinGlobalSchema,
+  chatReadSchema,
+  chatSendSchema,
+  chatTypingSchema,
   deviceRegisterSchema,
   deviceUpdateSchema,
   transferAcceptSchema,
@@ -331,6 +336,76 @@ export async function verifyCloudPairing(params: {
   await cacheDelete(`pair:code:${session.code}`);
 
   return { valid: true, roomId: session.roomId };
+}
+
+export function normalizeGlobalRoomCode(raw?: string | null): string {
+  const cleaned = (raw ?? 'GLOBAL')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
+  return cleaned.length >= 2 ? cleaned : 'GLOBAL';
+}
+
+export async function getGlobalChatMessages(roomCode: string): Promise<ChatMessage[]> {
+  const norm = normalizeGlobalRoomCode(roomCode);
+  return (await cacheGet<ChatMessage[]>(`chatroom:${norm}:messages`)) ?? [];
+}
+
+async function appendGlobalChatMessage(
+  roomCode: string,
+  msg: ChatMessage
+): Promise<ChatMessage[]> {
+  const norm = normalizeGlobalRoomCode(roomCode);
+  const key = `chatroom:${norm}:messages`;
+  const existing = (await cacheGet<ChatMessage[]>(key)) ?? [];
+  const next = existing.some((m) => m.id === msg.id)
+    ? existing
+    : [...existing.slice(-99), msg];
+  await cacheSet(key, next, 86_400);
+  return next;
+}
+
+export async function registerGlobalChatMember(
+  roomCode: string,
+  deviceId?: string | null
+): Promise<{ roomCode: string; memberIds: string[]; memberCount: number }> {
+  const norm = normalizeGlobalRoomCode(roomCode);
+  const key = `chatroom:${norm}:members`;
+  const raw = (await cacheGet<Record<string, number>>(key)) ?? {};
+  const now = Date.now();
+  let changed = false;
+  for (const [id, ts] of Object.entries(raw)) {
+    if (now - ts > PEER_TTL_MS) {
+      delete raw[id];
+      changed = true;
+    }
+  }
+  if (deviceId) {
+    raw[deviceId] = now;
+    changed = true;
+  }
+  if (changed) {
+    await cacheSet(key, raw, 60);
+  }
+  const memberIds = Object.keys(raw);
+  return { roomCode: norm, memberIds, memberCount: memberIds.length };
+}
+
+async function getLocalRoomChatMessages(roomId: string): Promise<ChatMessage[]> {
+  return (await cacheGet<ChatMessage[]>(`roomchat:${roomId}:messages`)) ?? [];
+}
+
+async function appendLocalRoomChatMessage(
+  roomId: string,
+  msg: ChatMessage
+): Promise<void> {
+  const key = `roomchat:${roomId}:messages`;
+  const existing = (await cacheGet<ChatMessage[]>(key)) ?? [];
+  const next = existing.some((m) => m.id === msg.id)
+    ? existing
+    : [...existing.slice(-99), msg];
+  await cacheSet(key, next, 3600);
 }
 
 export async function handleCloudEvent(params: {
@@ -743,6 +818,172 @@ export async function handleCloudEvent(params: {
           )
         );
       }
+      return {};
+    }
+
+    case 'chat:join-global': {
+      const parsed = chatJoinGlobalSchema.safeParse(payload);
+      if (!parsed.success || !parsed.data.roomCode) {
+        return { ack: { ok: false, error: 'Invalid room code.' } };
+      }
+      const { roomCode, memberCount } = await registerGlobalChatMember(
+        parsed.data.roomCode,
+        deviceId
+      );
+      const messages = await getGlobalChatMessages(roomCode);
+      return { ack: { ok: true, roomCode, messages, memberCount } };
+    }
+
+    case 'chat:history': {
+      const convId =
+        typeof (payload as { conversationId?: unknown })?.conversationId === 'string'
+          ? (payload as { conversationId: string }).conversationId
+          : 'room:local';
+      if (convId.startsWith('room:global:')) {
+        const roomCode = convId.slice('room:global:'.length);
+        const messages = await getGlobalChatMessages(roomCode);
+        return { ack: { ok: true, messages } };
+      }
+      const messages = await getLocalRoomChatMessages(roomId);
+      return { ack: { ok: true, messages } };
+    }
+
+    case 'chat:send': {
+      const parsed = chatSendSchema.safeParse(payload);
+      if (!parsed.success) {
+        return { ack: { ok: false, error: 'Invalid chat message.' } };
+      }
+      const peers = await listRoomPeers(roomId);
+      const sender = peers.find((p) => p.id === deviceId);
+      const senderName = sender?.name ?? 'Peer Device';
+      const senderType: DeviceType = sender?.type ?? 'desktop';
+      const d = parsed.data;
+
+      if (d.scope === 'global-room') {
+        const normCode = normalizeGlobalRoomCode(d.roomCode);
+        const msg: ChatMessage = {
+          id: d.id || crypto.randomUUID(),
+          conversationId: `room:global:${normCode}`,
+          scope: 'global-room',
+          roomCode: normCode,
+          senderId: deviceId,
+          senderName,
+          senderType,
+          recipientId: null,
+          text: d.text,
+          replyTo: d.replyTo ?? null,
+          attachment: d.attachment ?? null,
+          status: 'delivered',
+          createdAt: Date.now(),
+        };
+        const { memberIds } = await registerGlobalChatMember(normCode, deviceId);
+        await appendGlobalChatMessage(normCode, msg);
+        await Promise.all(
+          memberIds
+            .filter((id) => id !== deviceId)
+            .map((id) => deliverToDevice(id, 'chat:message', msg))
+        );
+        return { ack: { ok: true, message: msg } };
+      }
+
+      if (d.scope === 'direct') {
+        if (!d.recipientId) {
+          return { ack: { ok: false, error: 'recipientId is required.' } };
+        }
+        const msg: ChatMessage = {
+          id: d.id || crypto.randomUUID(),
+          conversationId: `dm:${[deviceId, d.recipientId].sort().join(':')}`,
+          scope: 'direct',
+          roomCode: null,
+          senderId: deviceId,
+          senderName,
+          senderType,
+          recipientId: d.recipientId,
+          text: d.text,
+          replyTo: d.replyTo ?? null,
+          attachment: d.attachment ?? null,
+          status: 'delivered',
+          createdAt: Date.now(),
+        };
+        await deliverToDevice(d.recipientId, 'chat:message', msg);
+        return { ack: { ok: true, message: msg } };
+      }
+
+      // local-room (same-network / room peers)
+      const msg: ChatMessage = {
+        id: d.id || crypto.randomUUID(),
+        conversationId: 'room:local',
+        scope: 'local-room',
+        roomCode: null,
+        senderId: deviceId,
+        senderName,
+        senderType,
+        recipientId: null,
+        text: d.text,
+        replyTo: d.replyTo ?? null,
+        attachment: d.attachment ?? null,
+        status: 'delivered',
+        createdAt: Date.now(),
+      };
+      await appendLocalRoomChatMessage(roomId, msg);
+      await broadcastRoom(roomId, 'chat:message', msg, deviceId);
+      return { ack: { ok: true, message: msg } };
+    }
+
+    case 'chat:typing': {
+      const parsed = chatTypingSchema.safeParse(payload);
+      if (!parsed.success) return {};
+      const peers = await listRoomPeers(roomId);
+      const senderName = peers.find((p) => p.id === deviceId)?.name ?? 'Peer';
+      const d = parsed.data;
+      if (d.scope === 'direct' && d.recipientId) {
+        await deliverToDevice(d.recipientId, 'chat:typing', {
+          conversationId: `dm:${deviceId}`,
+          deviceId,
+          deviceName: senderName,
+          isTyping: d.isTyping,
+        });
+        return {};
+      }
+      if (d.scope === 'global-room') {
+        const normCode = normalizeGlobalRoomCode(d.roomCode);
+        const { memberIds } = await registerGlobalChatMember(normCode, deviceId);
+        await Promise.all(
+          memberIds
+            .filter((id) => id !== deviceId)
+            .map((id) =>
+              deliverToDevice(id, 'chat:typing', {
+                conversationId: `room:global:${normCode}`,
+                deviceId,
+                deviceName: senderName,
+                isTyping: d.isTyping,
+              })
+            )
+        );
+        return {};
+      }
+      await broadcastRoom(
+        roomId,
+        'chat:typing',
+        {
+          conversationId: 'room:local',
+          deviceId,
+          deviceName: senderName,
+          isTyping: d.isTyping,
+        },
+        deviceId
+      );
+      return {};
+    }
+
+    case 'chat:read': {
+      const parsed = chatReadSchema.safeParse(payload);
+      if (!parsed.success) return {};
+      await deliverToDevice(parsed.data.senderId, 'chat:read', {
+        conversationId: parsed.data.conversationId,
+        readerId: deviceId,
+        messageIds: parsed.data.messageIds,
+      });
       return {};
     }
 

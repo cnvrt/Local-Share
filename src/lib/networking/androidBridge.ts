@@ -25,8 +25,23 @@ export interface SavedFileResult {
   previewUrl: string | null;
 }
 
+export interface DesktopServerState {
+  activeMode: 'cloud' | 'local' | 'custom';
+  currentUrl: string;
+  cloudUrl: string;
+  localUrl: string | null;
+  lanUrl: string | null;
+  online: boolean;
+}
+
 export interface LocalShareDesktopBridge {
   isDesktopApp(): boolean;
+  getPlatform?(): string;
+  getServerState?(): Promise<DesktopServerState>;
+  switchServer?(opts: {
+    mode: 'cloud' | 'local' | 'custom';
+    customUrl?: string;
+  }): Promise<{ ok: boolean; error?: string; mode?: string; url?: string; lanUrl?: string }>;
   openFile(filePath: string): Promise<boolean>;
   showInFolder?(filePath: string): void;
 }

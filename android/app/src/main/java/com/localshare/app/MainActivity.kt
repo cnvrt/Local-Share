@@ -14,22 +14,26 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.view.KeyEvent
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -215,21 +219,35 @@ class MainActivity : AppCompatActivity() {
         offlineServer = OfflinePeerServer(
             context = this,
             deviceId = offlineDeviceId,
-            deviceName = defaultOfflineName
-        ) { savedName, uri, mimeType, size, senderName ->
-            audioBridge.registerExternalDownload(savedName, uri, mimeType)
-            val nameJson = JSONObject.quote(savedName)
-            val uriJson = JSONObject.quote(uri.toString())
-            val mimeJson = JSONObject.quote(mimeType)
-            val senderJson = JSONObject.quote(senderName)
-            webView.post {
-                Toast.makeText(this, "Received $savedName from $senderName", Toast.LENGTH_SHORT).show()
-                webView.evaluateJavascript(
-                    "window.__onOfflineFileReceived && window.__onOfflineFileReceived($nameJson, $uriJson, $mimeJson, $size, $senderJson);",
-                    null
-                )
+            deviceName = defaultOfflineName,
+            onFileReceived = { savedName, uri, mimeType, size, senderName ->
+                audioBridge.registerExternalDownload(savedName, uri, mimeType)
+                val nameJson = JSONObject.quote(savedName)
+                val uriJson = JSONObject.quote(uri.toString())
+                val mimeJson = JSONObject.quote(mimeType)
+                val senderJson = JSONObject.quote(senderName)
+                webView.post {
+                    Toast.makeText(this, "Received $savedName from $senderName", Toast.LENGTH_SHORT).show()
+                    webView.evaluateJavascript(
+                        "window.__onOfflineFileReceived && window.__onOfflineFileReceived($nameJson, $uriJson, $mimeJson, $size, $senderJson);",
+                        null
+                    )
+                }
+            },
+            onChatMessageReceived = { msgId, senderId, senderName, text, createdAt ->
+                val idJson = JSONObject.quote(msgId)
+                val sidJson = JSONObject.quote(senderId)
+                val nameJson = JSONObject.quote(senderName)
+                val textJson = JSONObject.quote(text)
+                webView.post {
+                    Toast.makeText(this, "$senderName: $text", Toast.LENGTH_SHORT).show()
+                    webView.evaluateJavascript(
+                        "window.__onOfflineChatMessage && window.__onOfflineChatMessage($idJson, $sidJson, $nameJson, $textJson, $createdAt);",
+                        null
+                    )
+                }
             }
-        }
+        )
 
         offlineWalkie = UdpWalkieEngine(
             context = this,
@@ -256,6 +274,25 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 updateHeaderForUrl(url ?: CLOUD_URL)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    val failingUrl = request.url?.toString() ?: ""
+                    if (failingUrl.startsWith(CLOUD_URL)) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "No internet — switched to Offline Direct mode",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        loadTargetUrl(OFFLINE_URL)
+                    }
+                }
             }
         }
 
@@ -328,7 +365,7 @@ class MainActivity : AppCompatActivity() {
         switchServerBtn.setOnClickListener { showServerSwitcherDialog() }
 
         val savedUrl = prefs.getString(KEY_SERVER_URL, null)
-        val initialUrl = savedUrl ?: if (isInternetAvailable()) OFFLINE_URL else OFFLINE_URL
+        val initialUrl = savedUrl ?: if (isInternetAvailable()) CLOUD_URL else OFFLINE_URL
         loadTargetUrl(initialUrl)
     }
 
@@ -359,50 +396,128 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showServerSwitcherDialog() {
-        val discovered = lanDiscovery.getDiscoveredServers()
-        val options = mutableListOf(
-            "Offline Direct (No Internet · Phone ↔ Phone / PC)",
-            "Cloud P2P (local-share-ten.vercel.app)"
+        val dialog = BottomSheetDialog(this)
+        val sheetView = layoutInflater.inflate(R.layout.bottom_sheet_server_switcher, null)
+        dialog.setContentView(sheetView)
+        dialog.setOnShowListener {
+            dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+                ?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        }
+
+        val currentUrl = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getString(KEY_SERVER_URL, CLOUD_URL) ?: CLOUD_URL
+        val online = isInternetAvailable()
+
+        val statusText = sheetView.findViewById<TextView>(R.id.sheetNetStatus)
+        statusText.text = if (online) {
+            "Internet Connected · Cloud P2P Ready"
+        } else {
+            "Offline · Use Offline Direct or LAN Host"
+        }
+        statusText.setTextColor(
+            android.graphics.Color.parseColor(if (online) "#34D399" else "#FBBF24")
         )
-        val urls = mutableListOf(OFFLINE_URL, CLOUD_URL)
 
-        for (srv in discovered) {
-            options.add("LAN Host: ${srv.name} (${srv.url})")
-            urls.add(srv.url)
+        sheetView.findViewById<View>(R.id.sheetCloseBtn).setOnClickListener { dialog.dismiss() }
+
+        val cardCloud = sheetView.findViewById<LinearLayout>(R.id.cardCloudServer)
+        val badgeCloud = sheetView.findViewById<TextView>(R.id.badgeCloudActive)
+        val cardOffline = sheetView.findViewById<LinearLayout>(R.id.cardOfflineDirect)
+        val badgeOffline = sheetView.findViewById<TextView>(R.id.badgeOfflineActive)
+
+        if (currentUrl.contains("vercel.app")) {
+            cardCloud.setBackgroundResource(R.drawable.bg_server_card_active)
+            badgeCloud.visibility = View.VISIBLE
+        } else if (currentUrl.startsWith("file:///android_asset/offline")) {
+            cardOffline.setBackgroundResource(R.drawable.bg_server_card_active)
+            badgeOffline.visibility = View.VISIBLE
         }
-        options.add("Enter Custom LAN IP / URL…")
 
-        AlertDialog.Builder(this)
-            .setTitle("Select LocalShare Server")
-            .setItems(options.toTypedArray()) { _, which ->
-                if (which < urls.size) {
-                    loadTargetUrl(urls[which])
-                } else {
-                    promptCustomUrl()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun promptCustomUrl() {
-        val input = EditText(this).apply {
-            hint = "http://192.168.1.6:3000"
+        cardCloud.setOnClickListener {
+            dialog.dismiss()
+            loadTargetUrl(CLOUD_URL)
         }
-        AlertDialog.Builder(this)
-            .setTitle("Custom LAN Server URL")
-            .setView(input)
-            .setPositiveButton("Connect") { _, _ ->
-                var raw = input.text.toString().trim()
-                if (raw.isNotEmpty()) {
-                    if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
-                        raw = "http://$raw"
-                    }
-                    loadTargetUrl(raw)
+        cardOffline.setOnClickListener {
+            dialog.dismiss()
+            loadTargetUrl(OFFLINE_URL)
+        }
+
+        val discovered = lanDiscovery.getDiscoveredServers()
+        val lanTitle = sheetView.findViewById<TextView>(R.id.lanSectionTitle)
+        val lanContainer = sheetView.findViewById<LinearLayout>(R.id.lanServersContainer)
+        if (discovered.isNotEmpty()) {
+            lanTitle.visibility = View.VISIBLE
+            for (srv in discovered) {
+                val itemView = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(36, 32, 36, 32)
+                    setBackgroundResource(
+                        if (currentUrl.startsWith(srv.url)) R.drawable.bg_server_card_active
+                        else R.drawable.bg_server_card
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = 20 }
                 }
+
+                val icon = TextView(this).apply {
+                    text = "🖥"
+                    textSize = 17f
+                    gravity = android.view.Gravity.CENTER
+                    setBackgroundResource(R.drawable.bg_icon_violet)
+                    layoutParams = LinearLayout.LayoutParams(110, 110)
+                }
+
+                val textCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f
+                    ).apply { marginStart = 30 }
+                }
+                val titleTv = TextView(this).apply {
+                    text = srv.name
+                    textSize = 15f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(android.graphics.Color.parseColor("#F4F4F5"))
+                }
+                val subTv = TextView(this).apply {
+                    text = srv.url
+                    textSize = 12f
+                    setTextColor(android.graphics.Color.parseColor("#A1A1AA"))
+                }
+                textCol.addView(titleTv)
+                textCol.addView(subTv)
+                itemView.addView(icon)
+                itemView.addView(textCol)
+
+                itemView.setOnClickListener {
+                    dialog.dismiss()
+                    loadTargetUrl(srv.url)
+                }
+                lanContainer.addView(itemView)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+
+        val customInput = sheetView.findViewById<EditText>(R.id.customServerInput)
+        val connectBtn = sheetView.findViewById<Button>(R.id.customServerConnectBtn)
+        connectBtn.setOnClickListener {
+            var raw = customInput.text.toString().trim()
+            if (raw.isEmpty()) {
+                Toast.makeText(this, "Enter a LAN IP or URL", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+                raw = "http://$raw"
+            }
+            dialog.dismiss()
+            loadTargetUrl(raw)
+        }
+
+        dialog.show()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

@@ -81,6 +81,7 @@ async function main() {
 
   const io = attachSocketServer({
     httpServer,
+    db: services.db,
     registry: services.registry,
     transferManager: services.transferManager,
     rateLimiter: services.rateLimiter,

@@ -6,28 +6,34 @@ import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeftRight,
+  Download,
   LayoutDashboard,
+  MessageCircle,
   Moon,
   QrCode,
   Radio,
+  Server,
   Settings,
   Shield,
-  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
 import { useLocalShareEngine } from '@/hooks/useLocalShareEngine';
 import { useTheme } from '@/hooks/useTheme';
+import { getAndroidBridge, getDesktopBridge } from '@/lib/networking/androidBridge';
 import { useLocalShareStore } from '@/store/useLocalShareStore';
 import { Button } from '@/components/ui/button';
 import { IncomingTransferModal } from '@/components/transfers/IncomingTransferModal';
 import { NetworkDiagnosticsModal } from '@/components/dashboard/NetworkDiagnosticsModal';
 import { QrPairingModal } from '@/components/dashboard/QrPairingModal';
+import { DownloadAppsModal } from './DownloadAppsModal';
 import { Logo } from './Logo';
+import { ServerSwitcherModal } from './ServerSwitcherModal';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Home', icon: LayoutDashboard },
   { href: '/transfers', label: 'Files', icon: ArrowLeftRight },
+  { href: '/chat', label: 'Chat', icon: MessageCircle },
   { href: '/walkie', label: 'Walkie', icon: Radio },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -39,12 +45,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const deviceName = useLocalShareStore((s) => s.settings.deviceName);
   const securityEnabled = useLocalShareStore((s) => s.settings.securityEnabled);
+  const serverMode = useLocalShareStore((s) => s.serverMode);
   const connectionState = useLocalShareStore((s) => s.connectionState);
   const walkieActiveSpeaker = useLocalShareStore((s) => s.walkieActiveSpeaker);
   const setQrModalOpen = useLocalShareStore((s) => s.setQrModalOpen);
+  const setServerSwitcherModalOpen = useLocalShareStore((s) => s.setServerSwitcherModalOpen);
+  const setDownloadAppsModalOpen = useLocalShareStore((s) => s.setDownloadAppsModalOpen);
   const toasts = useLocalShareStore((s) => s.toasts);
   const dismissToast = useLocalShareStore((s) => s.dismissToast);
   const transfers = useLocalShareStore((s) => s.transfers);
+  const chatUnreadByConv = useLocalShareStore((s) => s.chatUnreadByConv);
+
+  const [isDesktopApp, setIsDesktopApp] = React.useState(false);
+  const [isAndroidApp, setIsAndroidApp] = React.useState(false);
+
+  React.useEffect(() => {
+    setIsDesktopApp(Boolean(getDesktopBridge()));
+    setIsAndroidApp(Boolean(getAndroidBridge()));
+  }, []);
+
+  const totalUnreadChat = Object.values(chatUnreadByConv).reduce((a, b) => a + b, 0);
 
   const activeTransferCount = Object.values(transfers).filter(
     (t) => t.status === 'transferring' || t.status === 'accepted' || t.status === 'pending_acceptance'
@@ -88,20 +108,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     {activeTransferCount}
                   </span>
                 ) : null}
+                {item.href === '/chat' && totalUnreadChat > 0 ? (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-600 px-1.5 text-[11px] font-semibold text-white">
+                    {totalUnreadChat}
+                  </span>
+                ) : null}
               </Link>
             );
           })}
         </nav>
 
         <div className="border-t border-slate-200/70 p-4 space-y-2.5 dark:border-zinc-800/70">
-          <a
-            href="/LocalShare.apk"
-            download="LocalShare.apk"
-            className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          <button
+            type="button"
+            onClick={() => setDownloadAppsModalOpen(true)}
+            className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
           >
-            <Smartphone className="h-3.5 w-3.5 text-blue-500" />
-            Get Android App (.apk)
-          </a>
+            <Download className="h-3.5 w-3.5 text-blue-500" />
+            Download Apps (All OS)
+          </button>
 
           <div className="rounded-xl bg-slate-50 p-3 dark:bg-zinc-900">
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
@@ -140,6 +165,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            {isDesktopApp || isAndroidApp ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (isDesktopApp) setServerSwitcherModalOpen(true);
+                  else getAndroidBridge()?.openServerSwitcher();
+                }}
+              >
+                <Server className="h-3.5 w-3.5 text-blue-500" />
+                <span>{serverMode === 'vercel-cloud' ? 'Cloud' : 'Local LAN'}</span>
+              </Button>
+            ) : null}
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setDownloadAppsModalOpen(true)}
+              className="md:hidden"
+              aria-label="Download Apps"
+            >
+              <Download className="h-4 w-4" />
+            </Button>
+
             <Button
               variant="outline"
               size="sm"
@@ -203,6 +252,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {item.href === '/transfers' && activeTransferCount > 0 ? (
                 <span className="absolute top-0.5 right-2 h-2 w-2 rounded-full bg-blue-600" />
               ) : null}
+              {item.href === '/chat' && totalUnreadChat > 0 ? (
+                <span className="absolute top-0.5 right-2 h-2 w-2 rounded-full bg-emerald-600" />
+              ) : null}
             </Link>
           );
         })}
@@ -212,6 +264,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <IncomingTransferModal />
       <QrPairingModal />
       <NetworkDiagnosticsModal />
+      <ServerSwitcherModal />
+      <DownloadAppsModal />
 
       <div className="fixed bottom-20 right-4 z-50 flex flex-col gap-2 md:bottom-5 max-w-sm w-full pointer-events-none px-4 sm:px-0">
         <AnimatePresence>

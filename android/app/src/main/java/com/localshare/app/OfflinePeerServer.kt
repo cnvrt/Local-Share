@@ -17,7 +17,8 @@ class OfflinePeerServer(
     private val deviceId: String,
     private var deviceName: String,
     private val port: Int = 53318,
-    private val onFileReceived: (savedName: String, uri: Uri, mimeType: String, size: Long, senderName: String) -> Unit
+    private val onFileReceived: (savedName: String, uri: Uri, mimeType: String, size: Long, senderName: String) -> Unit,
+    private val onChatMessageReceived: (id: String, senderId: String, senderName: String, text: String, createdAt: Long) -> Unit = { _, _, _, _, _ -> }
 ) {
     private var serverSocket: ServerSocket? = null
     @Volatile
@@ -138,6 +139,34 @@ class OfflinePeerServer(
                         .put("port", port)
                         .toString()
                     sendJson(sock, 200, "OK", info)
+                    return
+                }
+
+                if (method == "POST" && path == "/api/peer/chat") {
+                    val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+                    if (contentLength <= 0 || contentLength > 32768) {
+                        sendJson(sock, 400, "Bad Request", """{"error":"Invalid chat body"}""")
+                        return
+                    }
+                    val bodyBytes = ByteArray(contentLength)
+                    var readTotal = 0
+                    while (readTotal < contentLength) {
+                        val n = input.read(bodyBytes, readTotal, contentLength - readTotal)
+                        if (n <= 0) break
+                        readTotal += n
+                    }
+                    val obj = JSONObject(String(bodyBytes, 0, readTotal, Charsets.UTF_8))
+                    val text = obj.optString("text", "").trim()
+                    if (text.isEmpty()) {
+                        sendJson(sock, 400, "Bad Request", """{"error":"text required"}""")
+                        return
+                    }
+                    val msgId = obj.optString("id", java.util.UUID.randomUUID().toString())
+                    val senderId = obj.optString("senderId", "mesh-peer")
+                    val senderName = obj.optString("senderName", "Nearby Device")
+                    val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    onChatMessageReceived(msgId, senderId, senderName, text, createdAt)
+                    sendJson(sock, 200, "OK", """{"ok":true}""")
                     return
                 }
 

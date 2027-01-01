@@ -3,11 +3,20 @@ const { fork } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const https = require('node:https');
 const net = require('node:net');
 const path = require('node:path');
 
+const CLOUD_URL = 'https://local-share-ten.vercel.app';
+
 let mainWindow = null;
 let serverProcess = null;
+let embeddedServerPort = null;
+let embeddedLanUrl = null;
+let embeddedBootPromise = null;
+let activeMode = 'cloud';
+let currentUrl = CLOUD_URL;
+let isFallbackInProgress = false;
 
 function getIconPath() {
   const iconName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
@@ -24,6 +33,39 @@ function getBundleDir() {
     return unpacked;
   }
   return path.join(__dirname, 'app-bundle');
+}
+
+function checkCloudOnline(timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    const req = https.get(`${CLOUD_URL}/api/health`, { timeout: timeoutMs }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        body += chunk;
+      });
+      res.on('end', () => {
+        try {
+          const json = JSON.parse(body);
+          done(res.statusCode === 200 && json?.ok === true && json?.app === 'localshare');
+        } catch {
+          done(false);
+        }
+      });
+    });
+
+    req.on('error', () => done(false));
+    req.on('timeout', () => {
+      req.destroy();
+      done(false);
+    });
+  });
 }
 
 function isPortAvailableOnHost(port, host) {
@@ -135,7 +177,32 @@ function waitForHealth(port, instanceId, childProc, getStderr, timeoutMs = 30000
   });
 }
 
-function buildSplashDataUrl() {
+function fetchLanUrl(port) {
+  return new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/api/network/info`, { timeout: 2500 }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        body += chunk;
+      });
+      res.on('end', () => {
+        try {
+          const json = JSON.parse(body);
+          resolve(json?.activeLanUrl || `http://127.0.0.1:${port}`);
+        } catch {
+          resolve(`http://127.0.0.1:${port}`);
+        }
+      });
+    });
+    req.on('error', () => resolve(`http://127.0.0.1:${port}`));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(`http://127.0.0.1:${port}`);
+    });
+  });
+}
+
+function buildSplashDataUrl(subtitle = 'Starting LocalShare…') {
   const isDark = nativeTheme.shouldUseDarkColors;
   const bg = isDark ? '#09090b' : '#f8fafc';
   const fg = isDark ? '#f4f4f5' : '#0f172a';
@@ -183,7 +250,7 @@ function buildSplashDataUrl() {
       <path d="M32 22V42M32 22L25 29M32 22L39 29" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
     <div class="title">LocalShare</div>
-    <div class="sub">Starting offline LAN &amp; Walkie-Talkie engine...</div>
+    <div class="sub">${subtitle}</div>
   </div>
 </body>
 </html>`;
@@ -191,40 +258,75 @@ function buildSplashDataUrl() {
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
-async function startEmbeddedServer() {
-  const port = await findFreePort(3456);
-  const bundleDir = getBundleDir();
-  const serverScript = path.join(bundleDir, 'server.cjs');
-  const instanceId = crypto.randomUUID();
-  const dataDir = app.getPath('userData');
+async function ensureEmbeddedServerRunning() {
+  if (serverProcess && embeddedServerPort) {
+    return {
+      port: embeddedServerPort,
+      localUrl: `http://127.0.0.1:${embeddedServerPort}`,
+      lanUrl: embeddedLanUrl || `http://127.0.0.1:${embeddedServerPort}`,
+    };
+  }
+  if (embeddedBootPromise) {
+    return embeddedBootPromise;
+  }
 
-  let stderrBuffer = '';
-  const appendStderr = (text) => {
-    stderrBuffer = (stderrBuffer + text).slice(-6000);
-  };
+  embeddedBootPromise = (async () => {
+    const port = await findFreePort(3456);
+    const bundleDir = getBundleDir();
+    const serverScript = path.join(bundleDir, 'server.cjs');
+    const instanceId = crypto.randomUUID();
+    const dataDir = app.getPath('userData');
 
-  serverProcess = fork(serverScript, ['--prod'], {
-    cwd: bundleDir,
-    env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      PORT: String(port),
-      ELECTRON_RUN_AS_NODE: '1',
-      LOCALSHARE_INSTANCE_ID: instanceId,
-      LOCALSHARE_DATA_DIR: dataDir,
-    },
-    stdio: 'pipe',
-  });
+    let stderrBuffer = '';
+    const appendStderr = (text) => {
+      stderrBuffer = (stderrBuffer + text).slice(-6000);
+    };
 
-  serverProcess.stdout?.on('data', (d) => process.stdout.write(`[server] ${d}`));
-  serverProcess.stderr?.on('data', (d) => {
-    const str = d.toString();
-    appendStderr(str);
-    process.stderr.write(`[server] ${str}`);
-  });
+    const proc = fork(serverScript, ['--prod'], {
+      cwd: bundleDir,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        PORT: String(port),
+        ELECTRON_RUN_AS_NODE: '1',
+        LOCALSHARE_INSTANCE_ID: instanceId,
+        LOCALSHARE_DATA_DIR: dataDir,
+      },
+      stdio: 'pipe',
+    });
 
-  await waitForHealth(port, instanceId, serverProcess, () => stderrBuffer);
-  return port;
+    serverProcess = proc;
+    proc.stdout?.on('data', (d) => process.stdout.write(`[server] ${d}`));
+    proc.stderr?.on('data', (d) => {
+      const str = d.toString();
+      appendStderr(str);
+      process.stderr.write(`[server] ${str}`);
+    });
+    proc.once('exit', () => {
+      if (serverProcess === proc) {
+        serverProcess = null;
+        embeddedServerPort = null;
+        embeddedLanUrl = null;
+      }
+    });
+
+    await waitForHealth(port, instanceId, proc, () => stderrBuffer);
+    const lanUrl = await fetchLanUrl(port);
+    embeddedServerPort = port;
+    embeddedLanUrl = lanUrl;
+
+    return {
+      port,
+      localUrl: `http://127.0.0.1:${port}`,
+      lanUrl,
+    };
+  })();
+
+  try {
+    return await embeddedBootPromise;
+  } finally {
+    embeddedBootPromise = null;
+  }
 }
 
 function stopEmbeddedServer() {
@@ -235,6 +337,8 @@ function stopEmbeddedServer() {
     // ignore
   }
   serverProcess = null;
+  embeddedServerPort = null;
+  embeddedLanUrl = null;
 }
 
 async function createWindow() {
@@ -261,21 +365,123 @@ async function createWindow() {
     mainWindow = null;
   });
 
-  await mainWindow.loadURL(buildSplashDataUrl());
-
-  const port = await startEmbeddedServer();
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(`http://127.0.0.1:${port}`)) {
+    const allowedLocal =
+      embeddedServerPort && url.startsWith(`http://127.0.0.1:${embeddedServerPort}`);
+    if (url.startsWith(CLOUD_URL) || allowedLocal) {
       return { action: 'allow' };
     }
     shell.openExternal(url);
     return { action: 'deny' };
   });
 
-  await mainWindow.loadURL(`http://127.0.0.1:${port}`);
+  mainWindow.webContents.on('did-fail-load', async (_event, errorCode, _desc, _url, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3 || isFallbackInProgress) return;
+    if (activeMode === 'cloud' && mainWindow && !mainWindow.isDestroyed()) {
+      isFallbackInProgress = true;
+      try {
+        await mainWindow.loadURL(
+          buildSplashDataUrl('Internet unavailable · Switching to Local LAN Host…')
+        );
+        const info = await ensureEmbeddedServerRunning();
+        activeMode = 'local';
+        currentUrl = info.localUrl;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          await mainWindow.loadURL(info.localUrl);
+        }
+      } catch (err) {
+        console.error('Fallback to local server failed:', err);
+      } finally {
+        isFallbackInProgress = false;
+      }
+    }
+  });
+
+  await mainWindow.loadURL(buildSplashDataUrl('Checking Cloud & LAN availability…'));
+
+  const online = await checkCloudOnline(3000);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+
+  if (online) {
+    activeMode = 'cloud';
+    currentUrl = CLOUD_URL;
+    await mainWindow.loadURL(CLOUD_URL);
+  } else {
+    await mainWindow.loadURL(
+      buildSplashDataUrl('No internet detected · Starting Local LAN Host…')
+    );
+    const info = await ensureEmbeddedServerRunning();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    activeMode = 'local';
+    currentUrl = info.localUrl;
+    await mainWindow.loadURL(info.localUrl);
+  }
 }
+
+ipcMain.handle('localshare:get-server-state', async () => {
+  const online = await checkCloudOnline(2000);
+  return {
+    activeMode,
+    currentUrl,
+    cloudUrl: CLOUD_URL,
+    localUrl: embeddedServerPort ? `http://127.0.0.1:${embeddedServerPort}` : null,
+    lanUrl: embeddedLanUrl,
+    online,
+  };
+});
+
+ipcMain.handle('localshare:switch-server', async (_event, opts) => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return { ok: false, error: 'Window unavailable' };
+  }
+
+  const mode = opts?.mode;
+  if (mode === 'cloud') {
+    const online = await checkCloudOnline(3500);
+    if (!online) {
+      return {
+        ok: false,
+        error: 'No internet connection. Staying in Local LAN mode.',
+      };
+    }
+    activeMode = 'cloud';
+    currentUrl = CLOUD_URL;
+    await mainWindow.loadURL(CLOUD_URL);
+    return { ok: true, mode: 'cloud', url: CLOUD_URL };
+  }
+
+  if (mode === 'local') {
+    if (!embeddedServerPort) {
+      await mainWindow.loadURL(buildSplashDataUrl('Starting embedded Local LAN Host…'));
+    }
+    const info = await ensureEmbeddedServerRunning();
+    activeMode = 'local';
+    currentUrl = info.localUrl;
+    await mainWindow.loadURL(info.localUrl);
+    return { ok: true, mode: 'local', url: info.localUrl, lanUrl: info.lanUrl };
+  }
+
+  if (mode === 'custom') {
+    const raw = String(opts?.customUrl || '').trim();
+    if (!raw) return { ok: false, error: 'Enter a valid http:// or https:// URL.' };
+    const normalized = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+    let parsed;
+    try {
+      parsed = new URL(normalized);
+    } catch {
+      return { ok: false, error: 'Invalid URL format.' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Only http:// and https:// URLs are supported.' };
+    }
+    activeMode = 'custom';
+    currentUrl = parsed.toString();
+    await mainWindow.loadURL(currentUrl);
+    return { ok: true, mode: 'custom', url: currentUrl };
+  }
+
+  return { ok: false, error: 'Unknown server mode.' };
+});
 
 ipcMain.handle('localshare:open-file', async (_event, filePath) => {
   if (!filePath || typeof filePath !== 'string') return false;

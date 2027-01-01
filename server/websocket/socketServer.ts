@@ -1,6 +1,12 @@
+import crypto from 'node:crypto';
+import http from 'node:http';
 import type { Server as HttpServer } from 'node:http';
 import { Server as SocketIOServer, type Socket } from 'socket.io';
 import {
+  chatJoinGlobalSchema,
+  chatReadSchema,
+  chatSendSchema,
+  chatTypingSchema,
   deviceRegisterSchema,
   deviceUpdateSchema,
   transferAcceptSchema,
@@ -15,7 +21,13 @@ import {
   walkiePttStopSchema,
   webrtcSignalSchema,
 } from '@/lib/validation/schemas';
-import type { WalkieChannel, WalkieMember, WalkieSpeakerState } from '@/types';
+import type {
+  ChatMessage,
+  WalkieChannel,
+  WalkieMember,
+  WalkieSpeakerState,
+} from '@/types';
+import type { LocalShareDatabase } from '../db/sqlite';
 import type { DeviceRegistry } from '../discovery/deviceRegistry';
 import type { UdpPeerMesh } from '../discovery/udpPeerMesh';
 import { isLanAddress } from '../middleware/lanGuard';
@@ -25,6 +37,7 @@ import type { UdpWalkieBridge } from '../walkie/udpWalkieBridge';
 
 export function attachSocketServer(params: {
   httpServer: HttpServer;
+  db: LocalShareDatabase;
   registry: DeviceRegistry;
   transferManager: TransferManager;
   rateLimiter: SlidingWindowRateLimiter;
@@ -428,6 +441,193 @@ export function attachSocketServer(params: {
         }
         params.udpWalkie?.broadcastStop(channel, dev.name);
       }
+    });
+
+    // WhatsApp-style Chat (Local Room, Global Room on LAN, Direct 1-on-1 & UDP Mesh Peer)
+    socket.on(
+      'chat:history',
+      (
+        raw?: { conversationId?: string; limit?: number },
+        ack?: (resp: unknown) => void
+      ) => {
+        const dev = params.registry.getDeviceBySocketId(socket.id);
+        if (!dev) {
+          ack?.({ ok: false, error: 'Device not registered.' });
+          return;
+        }
+        const convId =
+          raw?.conversationId && typeof raw.conversationId === 'string'
+            ? raw.conversationId
+            : undefined;
+        const limit = typeof raw?.limit === 'number' ? raw.limit : 150;
+        const messages = params.db.getChatMessages(convId, limit);
+        ack?.({ ok: true, messages });
+      }
+    );
+
+    socket.on('chat:join-global', (raw, ack?: (resp: unknown) => void) => {
+      const parsed = chatJoinGlobalSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.roomCode) {
+        ack?.({ ok: false, error: 'Invalid room code.' });
+        return;
+      }
+      const roomCode = parsed.data.roomCode;
+      const convId = `room:global:${roomCode}`;
+      const messages = params.db.getChatMessages(convId, 150);
+      ack?.({
+        ok: true,
+        roomCode,
+        messages,
+        memberCount: params.registry.listDevices().length,
+      });
+    });
+
+    socket.on('chat:send', (raw, ack?: (resp: unknown) => void) => {
+      const sender = params.registry.getDeviceBySocketId(socket.id);
+      if (!sender) {
+        ack?.({ ok: false, error: 'Device not registered.' });
+        return;
+      }
+      const parsed = chatSendSchema.safeParse(raw);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: 'Invalid chat message payload.' });
+        return;
+      }
+
+      const d = parsed.data;
+      const normRoomCode =
+        d.scope === 'global-room'
+          ? (d.roomCode || 'GLOBAL').toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'GLOBAL'
+          : null;
+      const recipientId = d.scope === 'direct' ? d.recipientId ?? null : null;
+
+      if (d.scope === 'direct' && !recipientId) {
+        ack?.({ ok: false, error: 'Recipient deviceId required for direct chat.' });
+        return;
+      }
+
+      const canonicalConvId =
+        d.scope === 'local-room'
+          ? 'room:local'
+          : d.scope === 'global-room'
+          ? `room:global:${normRoomCode}`
+          : `dm:${[sender.id, recipientId!].sort().join(':')}`;
+
+      const msg: ChatMessage = {
+        id: d.id || crypto.randomUUID(),
+        conversationId: canonicalConvId,
+        scope: d.scope,
+        roomCode: normRoomCode,
+        senderId: sender.id,
+        senderName: sender.name,
+        senderType: sender.type,
+        recipientId,
+        text: d.text,
+        replyTo: d.replyTo ?? null,
+        attachment: d.attachment ?? null,
+        status: 'delivered',
+        createdAt: Date.now(),
+      };
+
+      params.db.saveChatMessage(msg);
+
+      if (d.scope === 'direct' && recipientId) {
+        for (const sid of params.registry.getSocketIds(recipientId)) {
+          io.to(sid).emit('chat:message', msg);
+        }
+        for (const sid of params.registry.getSocketIds(sender.id)) {
+          if (sid !== socket.id) {
+            io.to(sid).emit('chat:message', msg);
+          }
+        }
+        const meshPeer = params.udpMesh?.getPeer(recipientId);
+        if (meshPeer) {
+          const payloadStr = JSON.stringify({
+            id: msg.id,
+            senderId: sender.id,
+            senderName: sender.name,
+            senderType: sender.type,
+            text: msg.text,
+            createdAt: msg.createdAt,
+          });
+          const req = http.request({
+            hostname: meshPeer.ip,
+            port: meshPeer.httpPort,
+            path: '/api/peer/chat',
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(payloadStr),
+            },
+          });
+          req.on('error', () => {
+            // ignore transient peer error
+          });
+          req.write(payloadStr);
+          req.end();
+        }
+      } else {
+        socket.broadcast.emit('chat:message', msg);
+      }
+
+      ack?.({ ok: true, message: msg });
+    });
+
+    socket.on('chat:typing', (raw) => {
+      const sender = params.registry.getDeviceBySocketId(socket.id);
+      if (!sender) return;
+      const parsed = chatTypingSchema.safeParse(raw);
+      if (!parsed.success) return;
+
+      const d = parsed.data;
+      if (d.scope === 'direct' && d.recipientId) {
+        for (const sid of params.registry.getSocketIds(d.recipientId)) {
+          io.to(sid).emit('chat:typing', {
+            conversationId: `dm:${sender.id}`,
+            deviceId: sender.id,
+            deviceName: sender.name,
+            isTyping: d.isTyping,
+          });
+        }
+        return;
+      }
+
+      const normCode =
+        d.scope === 'global-room'
+          ? (d.roomCode || 'GLOBAL').toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'GLOBAL'
+          : null;
+      const convId = d.scope === 'local-room' ? 'room:local' : `room:global:${normCode}`;
+      socket.broadcast.emit('chat:typing', {
+        conversationId: convId,
+        deviceId: sender.id,
+        deviceName: sender.name,
+        isTyping: d.isTyping,
+      });
+    });
+
+    socket.on('chat:read', (raw) => {
+      const reader = params.registry.getDeviceBySocketId(socket.id);
+      if (!reader) return;
+      const parsed = chatReadSchema.safeParse(raw);
+      if (!parsed.success) return;
+
+      params.db.markChatMessagesRead(parsed.data.messageIds);
+      for (const sid of params.registry.getSocketIds(parsed.data.senderId)) {
+        io.to(sid).emit('chat:read', {
+          conversationId: parsed.data.conversationId,
+          readerId: reader.id,
+          messageIds: parsed.data.messageIds,
+        });
+      }
+    });
+
+    socket.on('chat:clear', (raw?: { conversationId?: string }, ack?: (resp: unknown) => void) => {
+      const convId =
+        raw?.conversationId && typeof raw.conversationId === 'string'
+          ? raw.conversationId
+          : undefined;
+      params.db.clearChatMessages(convId);
+      ack?.({ ok: true });
     });
 
     socket.on('disconnect', () => {

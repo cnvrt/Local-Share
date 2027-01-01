@@ -2,6 +2,11 @@
 
 import { useEffect } from 'react';
 import type {
+  ChatAttachmentRef,
+  ChatMessage,
+  ChatReplyRef,
+  ChatScope,
+  ChatTypingEvent,
   DeviceType,
   IncomingOffer,
   NetworkInfoResponse,
@@ -41,6 +46,7 @@ import {
 } from '@/lib/transfer/webrtcTransfer';
 import { walkieAudioEngine } from '@/lib/walkie/walkieAudio';
 import {
+  resolveClientConversationId,
   transferKey,
   useLocalShareStore,
   type SelectedFileItem,
@@ -145,6 +151,7 @@ export function useLocalShareEngine(): void {
     (async () => {
       const store = useLocalShareStore.getState();
       const settings = store.initSettings();
+      store.initChatStorage();
       const detected = detectClientDevice();
 
       let mode: ServerMode = 'lan-host';
@@ -283,6 +290,30 @@ export function useLocalShareEngine(): void {
               if (ack.self) st.setSelfDevice({ ...ack.self, isSelf: true });
               if (ack.devices) st.setDevices(ack.devices);
               client.emit('walkie:join', { channel: st.walkieChannel });
+              if (mode === 'lan-host') {
+                client.emit(
+                  'chat:history',
+                  { limit: 150 },
+                  (hAck?: { ok: boolean; messages?: ChatMessage[] }) => {
+                    if (hAck?.ok && Array.isArray(hAck.messages)) {
+                      const grouped = new Map<string, ChatMessage[]>();
+                      for (const m of hAck.messages) {
+                        const cid = resolveClientConversationId(m, st.settings.deviceId);
+                        const arr = grouped.get(cid) ?? [];
+                        arr.push(m);
+                        grouped.set(cid, arr);
+                      }
+                      for (const [cid, list] of grouped.entries()) {
+                        useLocalShareStore.getState().mergeChatMessages(cid, list);
+                      }
+                    }
+                  }
+                );
+              } else {
+                for (const code of st.globalChatRooms) {
+                  void joinGlobalChatRoomAndSync(code);
+                }
+              }
             }
           }
         );
@@ -309,6 +340,50 @@ export function useLocalShareEngine(): void {
         useLocalShareStore.getState().setDevices(marked);
         if (self) useLocalShareStore.getState().setSelfDevice(self);
       });
+
+      client.on('chat:message', (msg: ChatMessage) => {
+        const st = useLocalShareStore.getState();
+        const myId = st.settings.deviceId;
+        const convId = resolveClientConversationId(msg, myId);
+        const onChatPage =
+          typeof window !== 'undefined' && window.location.pathname === '/chat';
+        const isViewingThis = onChatPage && st.activeChatConvId === convId;
+        const isFromOther = msg.senderId !== myId;
+
+        st.addChatMessage(convId, msg, {
+          incrementUnread: isFromOther && !isViewingThis,
+        });
+
+        if (isFromOther && !isViewingThis) {
+          const preview =
+            msg.text.length > 60 ? `${msg.text.slice(0, 60)}...` : msg.text;
+          st.pushToast({
+            title:
+              msg.scope === 'global-room'
+                ? `${msg.senderName} (${msg.roomCode || 'GLOBAL'})`
+                : msg.scope === 'local-room'
+                ? `${msg.senderName} (Nearby Chat)`
+                : msg.senderName,
+            description: preview,
+            variant: 'default',
+          });
+        }
+      });
+
+      client.on('chat:typing', (ev: ChatTypingEvent) => {
+        const st = useLocalShareStore.getState();
+        if (ev.deviceId === st.settings.deviceId) return;
+        st.setChatTyping(ev.conversationId, ev.deviceId, ev.deviceName, ev.isTyping);
+      });
+
+      client.on(
+        'chat:read',
+        (ev: { conversationId: string; messageIds: string[] }) => {
+          useLocalShareStore
+            .getState()
+            .updateChatMessagesStatus(ev.conversationId, ev.messageIds, 'read');
+        }
+      );
 
       client.on('device:updated', (device: PeerDevice) => {
         const st = useLocalShareStore.getState();
@@ -1514,4 +1589,198 @@ export function stopWalkiePtt(): void {
   st.setWalkieIsTalking(false);
   st.setWalkieInputLevel(0);
   activeClient?.emit('walkie:ptt-stop', { channel: st.walkieChannel });
+}
+
+export async function sendChatMessage(params: {
+  scope: ChatScope;
+  roomCode?: string | null;
+  recipientId?: string | null;
+  text: string;
+  replyTo?: ChatReplyRef | null;
+  attachment?: ChatAttachmentRef | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const st = useLocalShareStore.getState();
+  const trimmed = params.text.trim();
+  if (!trimmed) return { ok: false, error: 'Message cannot be empty.' };
+
+  const id = generateId();
+  const normCode =
+    params.scope === 'global-room'
+      ? (params.roomCode || 'GLOBAL')
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '') || 'GLOBAL'
+      : null;
+
+  const optimistic: ChatMessage = {
+    id,
+    conversationId:
+      params.scope === 'local-room'
+        ? 'room:local'
+        : params.scope === 'global-room'
+        ? `room:global:${normCode}`
+        : `dm:${params.recipientId ?? ''}`,
+    scope: params.scope,
+    roomCode: normCode,
+    senderId: st.settings.deviceId,
+    senderName: st.settings.deviceName,
+    senderType: st.settings.deviceType,
+    recipientId: params.scope === 'direct' ? params.recipientId ?? null : null,
+    text: trimmed,
+    replyTo: params.replyTo ?? null,
+    attachment: params.attachment ?? null,
+    status: 'sending',
+    createdAt: Date.now(),
+  };
+
+  const clientConvId = resolveClientConversationId(optimistic, st.settings.deviceId);
+  st.addChatMessage(clientConvId, optimistic);
+
+  if (!activeClient || !activeClient.isConnected()) {
+    return { ok: false, error: 'Not connected to server yet.' };
+  }
+
+  return new Promise((resolve) => {
+    activeClient!.emit(
+      'chat:send',
+      {
+        id,
+        scope: params.scope,
+        roomCode: normCode,
+        recipientId: params.recipientId ?? null,
+        text: trimmed,
+        replyTo: params.replyTo ?? null,
+        attachment: params.attachment ?? null,
+      },
+      (ack?: { ok: boolean; message?: ChatMessage; error?: string }) => {
+        if (ack?.ok && ack.message) {
+          useLocalShareStore
+            .getState()
+            .addChatMessage(clientConvId, { ...ack.message, status: 'delivered' });
+          resolve({ ok: true });
+        } else {
+          resolve({ ok: false, error: ack?.error || 'Failed to send message.' });
+        }
+      }
+    );
+  });
+}
+
+export function sendChatTyping(params: {
+  scope: ChatScope;
+  roomCode?: string | null;
+  recipientId?: string | null;
+  isTyping: boolean;
+}): void {
+  if (!activeClient || !activeClient.isConnected()) return;
+  activeClient.emit('chat:typing', {
+    scope: params.scope,
+    roomCode: params.roomCode ?? null,
+    recipientId: params.recipientId ?? null,
+    isTyping: params.isTyping,
+  });
+}
+
+export function sendChatReadReceipt(params: {
+  conversationId: string;
+  messageIds: string[];
+  senderId: string;
+}): void {
+  if (!activeClient || !activeClient.isConnected() || params.messageIds.length === 0) return;
+  activeClient.emit('chat:read', params);
+}
+
+export async function joinGlobalChatRoomAndSync(
+  roomCode: string
+): Promise<{ ok: boolean; roomCode?: string; memberCount?: number }> {
+  const norm = roomCode
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
+  if (norm.length < 2) return { ok: false };
+
+  const st = useLocalShareStore.getState();
+  st.addGlobalChatRoom(norm);
+
+  if (st.serverMode === 'vercel-cloud') {
+    await fetchGlobalChatRoomMessages(norm);
+    return { ok: true, roomCode: norm };
+  }
+
+  if (!activeClient || !activeClient.isConnected()) {
+    return { ok: true, roomCode: norm };
+  }
+
+  return new Promise((resolve) => {
+    activeClient!.emit(
+      'chat:join-global',
+      { roomCode: norm },
+      (ack?: {
+        ok: boolean;
+        roomCode?: string;
+        messages?: ChatMessage[];
+        memberCount?: number;
+      }) => {
+        if (ack?.ok) {
+          const finalCode = ack.roomCode || norm;
+          if (Array.isArray(ack.messages)) {
+            useLocalShareStore
+              .getState()
+              .mergeChatMessages(`room:global:${finalCode}`, ack.messages);
+          }
+          if (typeof ack.memberCount === 'number') {
+            useLocalShareStore
+              .getState()
+              .setGlobalRoomMemberCount(finalCode, ack.memberCount);
+          }
+          resolve({ ok: true, roomCode: finalCode, memberCount: ack.memberCount });
+        } else {
+          resolve({ ok: false });
+        }
+      }
+    );
+  });
+}
+
+export async function fetchGlobalChatRoomMessages(roomCode: string): Promise<void> {
+  const st = useLocalShareStore.getState();
+  if (st.serverMode !== 'vercel-cloud') return;
+  const norm = roomCode
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32) || 'GLOBAL';
+  try {
+    const qs = new URLSearchParams({
+      roomCode: norm,
+      deviceId: st.settings.deviceId,
+    });
+    const res = await fetch(`/api/cloud/chat?${qs.toString()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      roomCode: string;
+      memberCount: number;
+      messages: ChatMessage[];
+    };
+    const finalCode = data.roomCode || norm;
+    if (Array.isArray(data.messages)) {
+      useLocalShareStore
+        .getState()
+        .mergeChatMessages(`room:global:${finalCode}`, data.messages);
+    }
+    if (typeof data.memberCount === 'number') {
+      useLocalShareStore
+        .getState()
+        .setGlobalRoomMemberCount(finalCode, data.memberCount);
+    }
+  } catch {
+    // ignore transient poll errors
+  }
+}
+
+export function clearChatHistory(conversationId: string): void {
+  useLocalShareStore.getState().clearConversationMessages(conversationId);
+  if (activeClient && activeClient.isConnected()) {
+    activeClient.emit('chat:clear', { conversationId });
+  }
 }

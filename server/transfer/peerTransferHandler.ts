@@ -66,6 +66,55 @@ export function createPeerTransferHandler(params: {
       return true;
     }
 
+    if (url.pathname === '/api/peer/chat' && req.method === 'POST') {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      req.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total <= 32768) chunks.push(chunk);
+      });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            id?: string;
+            senderId?: string;
+            senderName?: string;
+            senderType?: 'desktop' | 'laptop' | 'mobile' | 'tablet' | 'server';
+            text?: string;
+            createdAt?: number;
+          };
+          const text = (parsed.text ?? '').trim();
+          const senderId = (parsed.senderId ?? 'mesh-peer').trim();
+          const senderName = (parsed.senderName ?? 'Nearby Device').trim();
+          if (!text) {
+            sendJson(res, 400, { error: 'text is required' });
+            return;
+          }
+          const msg = {
+            id: parsed.id || crypto.randomUUID(),
+            conversationId: `dm:${[senderId, params.hostId].sort().join(':')}`,
+            scope: 'direct' as const,
+            roomCode: null,
+            senderId,
+            senderName,
+            senderType: parsed.senderType || ('mobile' as const),
+            recipientId: params.hostId,
+            text: text.slice(0, 4000),
+            replyTo: null,
+            attachment: null,
+            status: 'delivered' as const,
+            createdAt: parsed.createdAt || Date.now(),
+          };
+          params.db.saveChatMessage(msg);
+          params.getIo()?.emit('chat:message', msg);
+          sendJson(res, 200, { ok: true, id: msg.id });
+        } catch {
+          sendJson(res, 400, { error: 'Invalid chat JSON payload' });
+        }
+      });
+      return true;
+    }
+
     if (
       url.pathname === '/api/peer/upload' &&
       (req.method === 'POST' || req.method === 'PUT')

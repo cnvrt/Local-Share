@@ -6,6 +6,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android:
     runs-on: ubuntu-latest
@@ -91,7 +94,37 @@ jobs:
         run: |
           xcodegen generate
           xcodebuild -project LocalShare.xcodeproj -scheme LocalShare -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package iOS Source Archive
+        run: zip -r LocalShare-iOS-Source.zip ios -x "ios/build/*"
       - uses: actions/upload-artifact@v4
         with:
           name: LocalShare-iOS-Source
-          path: ios/
+          path: LocalShare-iOS-Source.zip
+
+  publish-release:
+    needs: [build-android, build-windows, build-linux, build-macos, build-ios]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Normalize Release Asset Names
+        run: |
+          ls -la release-assets
+          if [ -f release-assets/app-debug.apk ]; then
+            mv release-assets/app-debug.apk release-assets/LocalShare.apk
+          fi
+      - name: Publish to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload latest release-assets/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create latest release-assets/* \
+              --title "LocalShare Latest Downloads" \
+              --notes "Automated multi-platform builds for Android, Windows, Linux, macOS, and iOS." \
+              --repo "${{ github.repository }}"
+          fi

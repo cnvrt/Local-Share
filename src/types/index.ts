@@ -229,3 +229,42 @@ export interface WalkieChannelState {
 }
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
+
+export type ChatScope = 'local-room' | 'global-room' | 'direct';
+
+export type ChatMessageStatus = 'sending' | 'sent' | 'delivered' | 'read';
+
+export interface ChatReplyRef {
+  id: string;
+  senderName: string;
+  text: string;
+}
+
+export interface ChatAttachmentRef {
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  scope: ChatScope;
+  roomCode?: string | null;
+  senderId: string;
+  senderName: string;
+  senderType: DeviceType;
+  recipientId?: string | null;
+  text: string;
+  replyTo?: ChatReplyRef | null;
+  attachment?: ChatAttachmentRef | null;
+  status: ChatMessageStatus;
+  createdAt: number;
+}
+
+export interface ChatTypingEvent {
+  conversationId: string;
+  deviceId: string;
+  deviceName: string;
+  isTyping: boolean;
+}
