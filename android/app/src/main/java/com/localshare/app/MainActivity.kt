@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -33,6 +34,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import org.json.JSONObject
 import java.io.File
@@ -50,8 +53,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: WebView
-    private lateinit var serverStatusText: TextView
-    private lateinit var switchServerBtn: Button
     private lateinit var audioBridge: AndroidAudioBridge
     private lateinit var lanDiscovery: LanDiscoveryHelper
     private lateinit var udpBeacon: UdpDiscoveryBeacon
@@ -59,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var offlineWalkie: UdpWalkieEngine
     private lateinit var offlineDeviceId: String
     private var pendingOfflineTarget: Triple<String, Int, String>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var hardwarePttEnabled = false
@@ -94,6 +96,20 @@ class MainActivity : AppCompatActivity() {
                 if (granted) "Microphone ready for Walkie-Talkie" else "Microphone permission denied",
                 Toast.LENGTH_SHORT
             ).show()
+        }
+
+    private val cameraPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val pending = pendingWebPermissionRequest
+            pendingWebPermissionRequest = null
+            if (pending != null) {
+                runOnUiThread {
+                    if (granted) pending.grant(pending.resources) else pending.deny()
+                }
+            }
+            if (!granted) {
+                Toast.makeText(this, "Camera permission denied", Toast.LENGTH_SHORT).show()
+            }
         }
 
     private val offlineSendPickerLauncher =
@@ -164,9 +180,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        val rootContainer = findViewById<View>(R.id.rootContainer)
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
         webView = findViewById(R.id.webView)
-        serverStatusText = findViewById(R.id.serverStatusText)
-        switchServerBtn = findViewById(R.id.switchServerBtn)
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -182,8 +203,10 @@ class MainActivity : AppCompatActivity() {
             context = this,
             webView = webView,
             onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            onRequestCameraPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
             onToggleHardwarePtt = { enabled -> hardwarePttEnabled = enabled },
             onOpenServerSwitcher = { showServerSwitcherDialog() },
+            onConnectToUrl = { url -> loadTargetUrl(url) },
             onPickAndSendOffline = { ip, port, peerName ->
                 pendingOfflineTarget = Triple(ip, port, peerName)
                 val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -273,7 +296,6 @@ class MainActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                updateHeaderForUrl(url ?: CLOUD_URL)
             }
 
             override fun onReceivedError(
@@ -298,6 +320,16 @@ class MainActivity : AppCompatActivity() {
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
+                val wantsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                val hasCam = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (wantsCamera && !hasCam) {
+                    pendingWebPermissionRequest = request
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    return
+                }
                 runOnUiThread { request.grant(request.resources) }
             }
 
@@ -351,18 +383,8 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_EXPORTED
         )
 
-        lanDiscovery = LanDiscoveryHelper(this) { discovered ->
-            runOnUiThread {
-                if (discovered.isNotEmpty()) {
-                    switchServerBtn.text = "Switch (${discovered.size} LAN)"
-                } else {
-                    switchServerBtn.text = "Switch Server"
-                }
-            }
-        }
+        lanDiscovery = LanDiscoveryHelper(this) { _ -> }
         lanDiscovery.start()
-
-        switchServerBtn.setOnClickListener { showServerSwitcherDialog() }
 
         val savedUrl = prefs.getString(KEY_SERVER_URL, null)
         val initialUrl = savedUrl ?: if (isInternetAvailable()) CLOUD_URL else OFFLINE_URL
@@ -382,17 +404,7 @@ class MainActivity : AppCompatActivity() {
             .edit()
             .putString(KEY_SERVER_URL, url)
             .apply()
-        updateHeaderForUrl(url)
         webView.loadUrl(url)
-    }
-
-    private fun updateHeaderForUrl(url: String) {
-        val label = when {
-            url.startsWith("file:///android_asset/offline") -> "Offline Direct (Zero Internet)"
-            url.contains("vercel.app") -> "Cloud P2P · local-share-ten.vercel.app"
-            else -> "LAN Host · ${Uri.parse(url).host ?: url}"
-        }
-        serverStatusText.text = label
     }
 
     private fun showServerSwitcherDialog() {

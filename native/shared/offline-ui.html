@@ -25,7 +25,12 @@
       --text: #0f172a;
       --muted: #64748b;
     }
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; scrollbar-width: thin; scrollbar-color: rgba(161,161,170,0.28) transparent; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(161,161,170,0.28); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(161,161,170,0.48); }
+    ::-webkit-scrollbar-button { display: none; }
     body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; }
     .sidebar { width: 256px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; position: fixed; inset: 0 auto 0 0; }
     .brand { height: 64px; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--border); }

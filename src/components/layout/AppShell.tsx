@@ -193,14 +193,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               variant="outline"
               size="sm"
               onClick={() => setQrModalOpen(true)}
-              className="hidden sm:inline-flex"
             >
               {securityEnabled ? (
                 <Shield className="h-3.5 w-3.5 text-emerald-500" />
               ) : (
                 <QrCode className="h-3.5 w-3.5" />
               )}
-              {securityEnabled ? 'Pair Device' : 'Share QR'}
+              <span>{securityEnabled ? 'Pair / QR' : 'QR'}</span>
             </Button>
 
             <Button

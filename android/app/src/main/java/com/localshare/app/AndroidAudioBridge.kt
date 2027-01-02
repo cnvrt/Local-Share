@@ -31,8 +31,10 @@ class AndroidAudioBridge(
     private val context: Context,
     private val webView: WebView,
     private val onRequestMicPermission: () -> Unit,
+    private val onRequestCameraPermission: () -> Unit,
     private val onToggleHardwarePtt: (Boolean) -> Unit,
     private val onOpenServerSwitcher: () -> Unit,
+    private val onConnectToUrl: (String) -> Unit,
     private val onPickAndSendOffline: (peerIp: String, peerPort: Int, peerName: String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -179,6 +181,26 @@ class AndroidAudioBridge(
     @JavascriptInterface
     fun requestMicPermission() {
         mainHandler.post { onRequestMicPermission() }
+    }
+
+    @JavascriptInterface
+    fun hasCameraPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @JavascriptInterface
+    fun requestCameraPermission() {
+        mainHandler.post { onRequestCameraPermission() }
+    }
+
+    @JavascriptInterface
+    fun connectToServerUrl(url: String) {
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            mainHandler.post { onConnectToUrl(url) }
+        }
     }
 
     @JavascriptInterface

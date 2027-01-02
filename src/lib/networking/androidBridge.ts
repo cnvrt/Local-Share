@@ -5,6 +5,9 @@ export interface LocalShareAndroidBridge {
   getDeviceModelName?(): string;
   hasMicPermission(): boolean;
   requestMicPermission(): void;
+  hasCameraPermission?(): boolean;
+  requestCameraPermission?(): void;
+  connectToServerUrl?(url: string): void;
   startMicCapture(): boolean;
   stopMicCapture(): void;
   beginFileSave?(filename: string, mimeType: string): string;
