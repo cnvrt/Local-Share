@@ -23,6 +23,10 @@
     "appId": "com.localshare.desktop",
     "productName": "LocalShare",
     "icon": "assets/icon.png",
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
     "directories": {
       "output": "release"
     },

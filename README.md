@@ -1,143 +1,77 @@
-# LocalShare — Private Local Network File Sharing
+<p align="center">
+  <img src="docs/images/hero-banner.png" alt="LocalShare — Private LAN & Global File Sharing" width="100%" />
+</p>
 
-LocalShare is a production-quality, private local-network (LAN) file sharing web application built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, **Socket.IO**, **Node.js HTTP Streaming**, **WebRTC DataChannels**, **mDNS/Bonjour**, and **SQLite (`node:sqlite`)**.
+<p align="center">
+  <a href="https://local-share-ten.vercel.app">
+    <img src="https://img.shields.io/badge/Live_Web_App-local--share--ten.vercel.app-2563EB?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Web App" />
+  </a>
+  <a href="https://github.com/cnvrt/Local-Share/releases/latest">
+    <img src="https://img.shields.io/badge/Download-All_OS_Installers-10B981?style=for-the-badge&logo=github&logoColor=white" alt="Download All OS" />
+  </a>
+  <a href="https://github.com/cnvrt/Local-Share/actions">
+    <img src="https://img.shields.io/github/actions/workflow/status/cnvrt/Local-Share/build-all-platforms.yml?branch=main&style=for-the-badge&label=Multi-OS_Build" alt="Build Status" />
+  </a>
+</p>
 
-It behaves like a private local-network AirDrop: a Windows PC connected via Ethernet LAN cable, a laptop on 2.4GHz Wi-Fi, and an Android/iOS phone on 5GHz Wi-Fi connected to the same router can discover each other in real time and exchange files directly without internet access or external cloud storage.
-
----
-
-## System Architecture
-
-### Why Two Operating Modes? (Browser Limitations)
-Standard web browsers cannot bind raw TCP/UDP listening sockets, broadcast mDNS packets, or scan the LAN subnet directly from client-side JavaScript. LocalShare solves this with a unified architecture supporting two modes:
-
-#### Mode A: LAN Host Mode (Recommended)
-One computer on the network runs the Node.js LAN companion server (`server/index.ts`) bound to `0.0.0.0:3000`, which hosts:
-1. **Next.js App Router UI & API** (`src/app/**`)
-2. **Real-Time Presence & Signaling** via Socket.IO (`/ws/socket.io`)
-3. **mDNS/Bonjour Discovery** (`_localshare._tcp`) to advertise the host and discover other LocalShare hosts on the LAN
-4. **Direct HTTP Binary Streaming** (`/api/transfer/stream/...`) intercepted at the raw Node HTTP layer before Next.js:
-   - **1-to-1 Direct Live Pipe (`lan-direct`)**: Rendezvous `uploadReq -> MeteredHashTransform -> downloadRes` via `stream.pipeline()`. **Zero temp disk usage** and **constant memory** even for multi-gigabyte files.
-   - **Multi-Device / Resumable Chunked Spool (`lan-spool`)**: Streams 8 MB chunks to `data/tmp/<uuid>.part`, supports HTTP `Range` downloads and offset-based resume on retry, and automatically deletes `.part` files when all receivers finish, reject, or cancel.
-
-#### Mode B: Vercel Cloud P2P Mode (`vercel-cloud`)
-When deployed on **Vercel** (or started via standard `next start`), LocalShare automatically switches to **Cloud P2P Signaling Mode**:
-- **Same-Router Auto Discovery**: Devices behind the same router/public IP automatically share a hashed discovery room via Vercel WebSockets (`upgradeWebSocket` + Runtime Cache `getCache()` + automatic HTTP polling fallback).
-- **Direct WebRTC DataChannel Transfers**: Files stream directly browser-to-browser (`RTCPeerConnection` with STUN/ICE), **never uploading files to Vercel** and bypassing serverless payload limits.
-- **Cross-Network QR & 6-Char Room Pairing**: Scan a QR code or enter the 6-character code to pair devices even across different networks (e.g., Wi-Fi PC ↔ 5G Phone).
-- **Browser-Local History & Pairings**: Transfer history and paired rooms are stored locally in the browser (`localStorage`).
+<p align="center">
+  <strong>Private AirDrop-style file sharing, WhatsApp-style Local + Global Chat, and real-time Walkie-Talkie — across Android, Windows, Linux, macOS, iOS, and Web.</strong>
+</p>
 
 ---
 
-## Browser & OS Limitations Handled
+## Highlights
 
-- **Plain HTTP LAN URLs (`http://192.168.x.x:3000`)**:
-  - `window.crypto.subtle`, `crypto.randomUUID()`, `navigator.mediaDevices.getUserMedia()`, and `window.showDirectoryPicker()` are restricted by browsers to HTTPS or `localhost`.
-  - LocalShare uses `crypto.getRandomValues()` for UUIDs, `@noble/hashes` incremental SHA-256 (4 MB slices) for integrity verification, `XMLHttpRequest` for HTTP/1.1 streaming uploads, and `<input type="file" capture="environment">` + `jsQR` photo decoding as a camera fallback for QR pairing.
-- **Download Location**:
-  - Where supported (Chromium desktop on `localhost` or HTTPS), you can pick a custom download folder via the File System Access API. On mobile browsers, Safari, Firefox, or plain-HTTP LAN origins, browsers sandbox file writes to the OS default **Downloads** folder (explained directly in **Settings**).
-- **Network Isolation**:
-  - Ethernet and 2.4GHz/5GHz Wi-Fi clients on the same router share the same subnet and discover each other automatically.
-  - Guest Wi-Fi, Router AP/Client Isolation, VLAN separation, VPNs, or strict OS firewalls can block peer traffic; LocalShare’s **Diagnostics** modal detects virtual adapters (e.g. Hyper-V/WSL/Docker) and subnet mismatches and provides OS-specific firewall commands.
+- **Fast Direct File Sharing** — Stream images, videos, APKs, ZIPs, and multi-gigabyte files directly over Wi-Fi/Ethernet (HTTP streaming) or browser-to-browser (WebRTC P2P) with zero cloud storage.
+- **Smart Auto-Switching (Online + Offline)** — Desktop & Android apps automatically connect to **Cloud Online** when internet is available, and seamlessly fall back to **Offline Direct Mesh / Local LAN Host** when offline.
+- **WhatsApp-Style Chat (Local + Global)** — Chat with everyone on your Wi-Fi, join worldwide **Global Rooms** using any room code, or message devices 1-on-1 with read receipts (`✓✓`), reply quotes, and inline file attachments.
+- **Push-to-Talk Walkie-Talkie** — Live 16 kHz voice channels (`CH 1`–`CH 8`) with hardware **Volume Down** PTT support on Android and zero-internet UDP audio on LAN.
+- **Simple Mode by Default** — No mandatory pairing codes or logins; enable **Security Mode** anytime in Settings for 6-character / QR pairing protection.
 
 ---
 
-## Security & Privacy
+## App Showcase
 
-- **LAN-Only Operation**: `server/middleware/lanGuard.ts` rejects non-private/non-loopback IPs (`403 Forbidden`) by default.
-- **Zero Cloud / Zero External Uploads**: All assets, fonts, QR generation (`qrcode`), and SQLite storage stay 100% local.
-- **Transfer Gating & Scoped Tokens**: Receivers must explicitly **Accept** offers before a single-session, 256-bit random download token (`crypto.timingSafeEqual`) is issued.
-- **Path Traversal & Filename Safety**: `sanitizeFilename()` strips `..`, slashes, null bytes, control chars, and Windows reserved device names (`CON`, `PRN`, `NUL`, etc.), and flags executable extensions with a receiver warning.
-- **Rate Limiting & Zod Validation**: All Socket.IO and API payloads are validated with Zod; pairing verification and offers are rate-limited per IP.
-- **Automatic Cleanup**: Temp `.part` files are deleted immediately on completion/rejection/cancellation, swept after 15 minutes of inactivity, and purged on server startup.
+| Home Dashboard | WhatsApp-Style Chat |
+| :---: | :---: |
+| <img src="docs/images/screenshot-home.png" alt="LocalShare Home Dashboard" /> | <img src="docs/images/screenshot-chat.png" alt="LocalShare Chat" /> |
 
----
-
-## Project Structure
-
-```text
-server/
-  index.ts                      # Unified HTTP + Next.js + Socket.IO + Stream server
-  services.ts                   # Shared singleton service registry
-  db/sqlite.ts                  # Native node:sqlite (WAL mode) persistence
-  discovery/
-    networkInterfaces.ts        # Physical vs virtual NIC scoring & subnet detection
-    mdns.ts                     # Bonjour/mDNS _localshare._tcp publisher & browser
-    deviceRegistry.ts           # Real-time online/busy/offline device registry
-  middleware/
-    lanGuard.ts                 # Private LAN IP enforcement & security headers
-    rateLimit.ts                # Sliding-window rate limiter
-  security/
-    tokens.ts                   # 256-bit scoped upload/download tokens
-    pairing.ts                  # 5-min QR & 6-char pairing session manager
-  transfer/
-    transferManager.ts          # Transfer state machine, cleanup & history recording
-    httpStreamHandler.ts        # Zero-buffer live pipe & resumable chunked HTTP streams
-  websocket/
-    socketServer.ts             # Typed, Zod-validated Socket.IO signaling
-src/
-  app/                          # Next.js App Router pages & API routes
-  components/                   # Modular UI (dashboard, devices, file-sharing, transfers, ui)
-  hooks/                        # useLocalShareEngine, useTheme
-  lib/                          # deviceDetect, fileSystemAccess, httpTransferClient, webrtcTransfer, sha256, sanitize, schemas
-  store/                        # Zustand state store
-  types/                        # Shared TypeScript interfaces
-scripts/
-  e2e-test.ts                   # End-to-end live integration & streaming test suite
-```
+| File Transfer Studio | Push-to-Talk Walkie-Talkie |
+| :---: | :---: |
+| <img src="docs/images/screenshot-transfers.png" alt="LocalShare Transfers" /> | <img src="docs/images/screenshot-walkie.png" alt="LocalShare Walkie-Talkie" /> |
 
 ---
 
-## Installation & Running
+## Download Apps (All Platforms)
 
-### Prerequisites
-- **Node.js 22+** (tested on Node.js `v26.13.0` with built-in `node:sqlite`)
-- **npm 10+**
+All builds are published automatically on [**GitHub Releases (`latest`)**](https://github.com/cnvrt/Local-Share/releases/latest):
 
-### 1. Install Dependencies
+| Platform | File | Notes |
+| :--- | :--- | :--- |
+| **Android** | [`LocalShare.apk`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare.apk) | Offline Direct Mesh + Cloud P2P + Hardware Walkie-Talkie |
+| **Windows** | [`LocalShare-Windows.exe`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-Windows.exe) | Portable x64 `.exe` with Cloud + Embedded Local LAN Host |
+| **Linux** | [`LocalShare-Linux.AppImage`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-Linux.AppImage) / [`.deb`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-Linux.deb) | Universal AppImage & Debian/Ubuntu package |
+| **macOS** | [`LocalShare-macOS.dmg`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-macOS.dmg) | Desktop disk image |
+| **iOS** | [`LocalShare-iOS-Source.zip`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-iOS-Source.zip) | Native SwiftUI Xcode project (or use Safari **Add to Home Screen**) |
+| **Web** | [`local-share-ten.vercel.app`](https://local-share-ten.vercel.app) | Instant browser access with zero install |
+
+---
+
+## Quick Start (Self-Host / Development)
+
+Requires **Node.js 22+** and **npm 10+**:
+
 ```bash
 npm install
-```
-
-### 2. Development Mode
-```bash
 npm run dev
 ```
-The terminal prints both your Local URL (`http://localhost:3000`) and your active LAN URL (e.g. `http://192.168.1.6:3000`).
 
-### 3. Production Build & Start
-```bash
-npm run build
-npm run start
-```
+Open `http://localhost:3000` (or the printed LAN URL such as `http://192.168.1.x:3000` on other devices connected to the same router).
 
-### 4. Connecting Devices Across Your Router (LAN Deployment)
-1. Start LocalShare on one PC/laptop (`npm run start`).
-2. Ensure your OS firewall allows incoming TCP on port `3000` (and UDP `5353` for mDNS):
-   - **Windows (Admin PowerShell/CMD):**
-     ```powershell
-     netsh advfirewall firewall add rule name="LocalShare Port 3000" dir=in action=allow protocol=TCP localport=3000
-     ```
-   - **Linux (UFW):**
-     ```bash
-     sudo ufw allow 3000/tcp && sudo ufw allow 5353/udp
-     ```
-   - **macOS:** *System Settings → Network → Firewall → Options → Allow incoming connections for Node*
-3. On your phone, tablet, or other laptop (connected to 2.4GHz/5GHz Wi-Fi or Ethernet on the same router), scan the **QR Code** or open the printed **LAN URL**.
+### Production & Verification
 
----
-
-## Testing
-
-### Typecheck & Production Build
 ```bash
 npm run typecheck
 npm run build
+npm run start
 ```
-
-### End-to-End Integration Suite
-With the server running (`npm run start` or `npm run dev`), run:
-```bash
-npm run test:e2e
-```
-This tests live LAN IP reachability, multi-device Socket.IO discovery, QR pairing & revocation, security/authorization guards, 15 MB direct zero-temp-disk live streaming, 12 MB multi-device chunked fan-out, and interrupted upload resume + cancellation cleanup.

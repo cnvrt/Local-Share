@@ -32,6 +32,11 @@ if (!fs.existsSync(nextPkgPath)) {
   throw new Error(`Missing Next.js runtime in ${bundleDir}/node_modules/next`);
 }
 
+// Strip sharp/@img since LocalShare does not use next/image optimization
+for (const unused of ['sharp', '@img']) {
+  fs.rmSync(path.join(bundleDir, 'node_modules', unused), { recursive: true, force: true });
+}
+
 const staticSrc = path.join(rootDir, '.next', 'static');
 const staticDest = path.join(bundleDir, '.next', 'static');
 if (fs.existsSync(staticSrc)) {
@@ -42,7 +47,10 @@ if (fs.existsSync(staticSrc)) {
 const publicSrc = path.join(rootDir, 'public');
 const publicDest = path.join(bundleDir, 'public');
 if (fs.existsSync(publicSrc)) {
-  fs.cpSync(publicSrc, publicDest, { recursive: true });
+  fs.cpSync(publicSrc, publicDest, {
+    recursive: true,
+    filter: (src) => path.basename(src) !== 'LocalShare.apk',
+  });
 }
 
 console.log('3. Bundling LocalShare LAN & UDP Mesh server...');
