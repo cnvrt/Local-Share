@@ -49,7 +49,7 @@ All builds are published automatically on [**GitHub Releases (`latest`)**](https
 | Platform | File | Notes |
 | :--- | :--- | :--- |
 | **Android** | [`LocalShare.apk`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare.apk) | Native Kotlin (~1.6 MB) · Offline Direct Mesh + Cloud P2P + Walkie-Talkie |
-| **Windows** | [`LocalShare-Windows.exe`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-Windows.exe) | Native C++17 + WebView2 (~1 MB) · Cloud + Embedded Offline LAN |
+| **Windows** | [`LocalShare-Windows-Setup.exe`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-Windows-Setup.exe) / [`Portable`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-Windows.exe) | Native C++17 + WebView2 (~0.6 MB) · Installer & Portable |
 | **Linux** | [`LocalShare-Linux.AppImage`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-Linux.AppImage) / [`.deb`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-Linux.deb) | Native C++17 + WebKitGTK (~1 MB) · Universal AppImage & `.deb` |
 | **macOS** | [`LocalShare-macOS.dmg`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-macOS.dmg) | Native Swift + WKWebView (~1 MB) · Universal macOS app |
 | **iOS** | [`LocalShare-iOS-Source.zip`](https://github.com/cnvrt/Local-Share/releases/download/latest/LocalShare-iOS-Source.zip) | Native SwiftUI Xcode project (or use Safari **Add to Home Screen**) |

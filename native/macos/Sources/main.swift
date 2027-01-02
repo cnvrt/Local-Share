@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         )
         window.minSize = NSSize(width: 420, height: 620)
         window.center()
-        window.title = "LocalShare — Private Local Network File Sharing"
+        window.title = "LocalShare"
         window.backgroundColor = NSColor(calibratedRed: 0.035, green: 0.035, blue: 0.043, alpha: 1.0)
 
         webView = WKWebView(frame: window.contentView!.bounds, configuration: cfg)

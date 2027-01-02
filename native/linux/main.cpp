@@ -126,6 +126,10 @@ static gboolean onLoadFailed(WebKitWebView*, WebKitLoadEvent, gchar*, GError*, g
   return FALSE;
 }
 
+static gboolean onContextMenu(WebKitWebView*, WebKitContextMenu*, GdkEvent*, WebKitHitTestResult*, gpointer) {
+  return TRUE;
+}
+
 static GtkWidget* onCreateNewWindow(WebKitWebView*, WebKitNavigationAction* action, gpointer) {
   WebKitURIRequest* req = webkit_navigation_action_get_request(action);
   const gchar* uri = req ? webkit_uri_request_get_uri(req) : nullptr;
@@ -168,7 +172,7 @@ int main(int argc, char** argv) {
   core.start();
 
   GtkWidget* window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-  gtk_window_set_title(GTK_WINDOW(window), "LocalShare — Private Local Network File Sharing");
+  gtk_window_set_title(GTK_WINDOW(window), "LocalShare");
   gtk_window_set_default_size(GTK_WINDOW(window), 1200, 820);
   gtk_widget_set_size_request(window, 420, 620);
 
@@ -188,6 +192,7 @@ int main(int argc, char** argv) {
   g_webview = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(ucm));
   g_signal_connect(g_webview, "permission-request", G_CALLBACK(onPermissionRequest), nullptr);
   g_signal_connect(g_webview, "load-failed", G_CALLBACK(onLoadFailed), nullptr);
+  g_signal_connect(g_webview, "context-menu", G_CALLBACK(onContextMenu), nullptr);
   g_signal_connect(g_webview, "create", G_CALLBACK(onCreateNewWindow), nullptr);
   g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
 

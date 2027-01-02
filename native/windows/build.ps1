@@ -52,8 +52,27 @@ $outExe = Join-Path $releaseDir "LocalShare-Windows.exe"
 $rcFile = Join-Path $scriptDir "resource.rc"
 $cppFile = Join-Path $scriptDir "main.cpp"
 
-$cmd = "`"$vcvars`" && set PATH=$msvcBin;$sdkBin;%PATH% && rc.exe /nologo /fo `"$resFile`" `"$rcFile`" && cl.exe /nologo /O2 /MT /std:c++17 /EHsc /DUNICODE /D_UNICODE /I`"$wvInclude`" `"$cppFile`" `"$resFile`" /Fe:`"$outExe`" /Fo:`"$buildDir\\`" /link /SUBSYSTEM:WINDOWS `"$wvLib`" ws2_32.lib iphlpapi.lib winhttp.lib dwmapi.lib ole32.lib shell32.lib user32.lib gdi32.lib advapi32.lib shlwapi.lib version.lib"
+$cmd = "`"$vcvars`" && set PATH=$msvcBin;$sdkBin;%PATH% && rc.exe /nologo /fo `"$resFile`" `"$rcFile`" && cl.exe /nologo /O2 /MT /utf-8 /std:c++17 /EHsc /DUNICODE /D_UNICODE /I`"$wvInclude`" `"$cppFile`" `"$resFile`" /Fe:`"$outExe`" /Fo:`"$buildDir\\`" /link /SUBSYSTEM:WINDOWS `"$wvLib`" ws2_32.lib iphlpapi.lib winhttp.lib dwmapi.lib ole32.lib shell32.lib user32.lib gdi32.lib advapi32.lib shlwapi.lib version.lib"
 cmd /c $cmd
 if ($LASTEXITCODE -ne 0) { throw "Native Windows build failed with exit code $LASTEXITCODE" }
 
-Get-Item $outExe | Select-Object Name, Length
+# 4. Build real Windows Setup Installer via NSIS (makensis.exe)
+$makensis = $null
+$nsisCmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+if ($nsisCmd) { $makensis = $nsisCmd.Source }
+if (!$makensis) {
+  $candidates = @(
+    "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+    "${env:ProgramFiles}\NSIS\makensis.exe",
+    "$env:LOCALAPPDATA\electron-builder\Cache\nsis\nsis-3.0.4.1\makensis.exe"
+  )
+  foreach ($c in $candidates) {
+    if (Test-Path $c) { $makensis = $c; break }
+  }
+}
+if (!$makensis) { throw "makensis.exe not found. Install NSIS to build LocalShare-Windows-Setup.exe." }
+
+& $makensis /V2 (Join-Path $scriptDir "installer.nsi")
+if ($LASTEXITCODE -ne 0) { throw "NSIS installer build failed with exit code $LASTEXITCODE" }
+
+Get-Item $outExe, (Join-Path $releaseDir "LocalShare-Windows-Setup.exe") | Select-Object Name, Length

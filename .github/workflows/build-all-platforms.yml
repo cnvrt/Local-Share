@@ -35,12 +35,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Build Native Windows App (C++17 + WebView2)
+      - name: Ensure NSIS is available
+        run: |
+          if (!(Get-Command makensis.exe -ErrorAction SilentlyContinue) -and !(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y
+          }
+      - name: Build Native Windows App & Setup Installer
         run: powershell -ExecutionPolicy Bypass -File native/windows/build.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: LocalShare-Windows-EXE
-          path: native/windows/release/LocalShare-Windows.exe
+          path: |
+            native/windows/release/LocalShare-Windows-Setup.exe
+            native/windows/release/LocalShare-Windows.exe
 
   build-linux:
     runs-on: ubuntu-latest

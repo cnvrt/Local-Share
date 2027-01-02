@@ -16,10 +16,10 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "LocalShare"
-            VALUE "FileDescription", "LocalShare — Native LAN File Sharing, Chat & Walkie-Talkie"
+            VALUE "FileDescription", "LocalShare - Native LAN File Sharing, Chat & Walkie-Talkie"
             VALUE "FileVersion", "1.0.0.0"
             VALUE "InternalName", "LocalShare"
-            VALUE "OriginalFilename", "LocalShare-Windows.exe"
+            VALUE "OriginalFilename", "LocalShare.exe"
             VALUE "ProductName", "LocalShare"
             VALUE "ProductVersion", "1.0.0.0"
         END

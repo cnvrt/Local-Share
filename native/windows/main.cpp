@@ -12,19 +12,41 @@
 #include "WebView2.h"
 
 #include <atomic>
-#include <functional>
+#include <mutex>
 #include <string>
 
 static constexpr UINT WM_APP_NAVIGATE = WM_APP + 1;
 static constexpr UINT WM_APP_EVAL_JS = WM_APP + 2;
+static constexpr UINT WM_APP_TRAY = WM_APP + 3;
+
+static constexpr UINT ID_TRAY_OPEN = 2001;
+static constexpr UINT ID_TRAY_CLOUD = 2002;
+static constexpr UINT ID_TRAY_LOCAL = 2003;
+static constexpr UINT ID_TRAY_DOWNLOADS = 2004;
+static constexpr UINT ID_TRAY_QUIT = 2005;
+
 static const wchar_t* kCloudUrl = L"https://local-share-ten.vercel.app";
 
 static HWND g_hwnd = nullptr;
 static ICoreWebView2Controller* g_controller = nullptr;
 static ICoreWebView2* g_webview = nullptr;
 static LocalShareCore* g_core = nullptr;
+static std::mutex g_stateMu;
 static std::string g_activeMode = "cloud";
 static std::string g_currentUrl = "https://local-share-ten.vercel.app";
+static NOTIFYICONDATAW g_trayData{};
+static bool g_trayAdded = false;
+
+static void setAppState(const std::string& mode, const std::string& url) {
+  std::lock_guard<std::mutex> lk(g_stateMu);
+  g_activeMode = mode;
+  g_currentUrl = url;
+}
+
+static std::pair<std::string, std::string> getAppState() {
+  std::lock_guard<std::mutex> lk(g_stateMu);
+  return {g_activeMode, g_currentUrl};
+}
 
 static std::wstring toWide(const std::string& s) {
   if (s.empty()) return L"";
@@ -62,10 +84,6 @@ public:
     if (r == 0) delete this;
     return r;
   }
-  template <typename... Args>
-  HRESULT InvokeImpl(Args&&... args) {
-    return fn_(std::forward<Args>(args)...);
-  }
   HRESULT STDMETHODCALLTYPE Invoke(HRESULT a, ICoreWebView2Environment* b) { return fn_(a, b); }
   HRESULT STDMETHODCALLTYPE Invoke(HRESULT a, ICoreWebView2Controller* b) { return fn_(a, b); }
   HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* a, ICoreWebView2WebMessageReceivedEventArgs* b) { return fn_(a, b); }
@@ -89,20 +107,44 @@ static std::string getLocalUrl() {
 static void postNavigate(const std::wstring& url) {
   if (!g_hwnd) return;
   auto* str = new std::wstring(url);
-  PostMessageW(g_hwnd, WM_APP_NAVIGATE, 0, reinterpret_cast<LPARAM>(str));
+  if (!PostMessageW(g_hwnd, WM_APP_NAVIGATE, 0, reinterpret_cast<LPARAM>(str))) {
+    delete str;
+  }
 }
 
 static void postEvalJs(const std::wstring& js) {
   if (!g_hwnd) return;
   auto* str = new std::wstring(js);
-  PostMessageW(g_hwnd, WM_APP_EVAL_JS, 0, reinterpret_cast<LPARAM>(str));
+  if (!PostMessageW(g_hwnd, WM_APP_EVAL_JS, 0, reinterpret_cast<LPARAM>(str))) {
+    delete str;
+  }
+}
+
+static void switchToCloudAsync() {
+  std::thread([]() {
+    if (checkCloudOnline(3000)) {
+      setAppState("cloud", "https://local-share-ten.vercel.app");
+      postNavigate(kCloudUrl);
+    } else {
+      std::string lu = getLocalUrl();
+      setAppState("local", lu);
+      postNavigate(toWide(lu));
+    }
+  }).detach();
+}
+
+static void switchToLocal() {
+  std::string lu = getLocalUrl();
+  setAppState("local", lu);
+  postNavigate(toWide(lu));
 }
 
 static void handleWebMessage(const std::string& rawJson) {
   std::string reqId = extractJsonString(rawJson, "reqId");
   std::string action = extractJsonString(rawJson, "action");
 
-  auto reply = [&](const std::string& payloadJson) {
+  // Capture reqId by VALUE so detached threads never read a dangling stack reference.
+  auto reply = [reqId](const std::string& payloadJson) {
     if (reqId.empty()) return;
     std::string js = "window.__lsNativeResolve && window.__lsNativeResolve(\"" +
                      jsonEscape(reqId) + "\", " + payloadJson + ");";
@@ -112,9 +154,10 @@ static void handleWebMessage(const std::string& rawJson) {
   if (action == "getServerState") {
     std::thread([reply]() {
       bool online = checkCloudOnline(2200);
+      auto st = getAppState();
       std::ostringstream js;
-      js << "{\"activeMode\":\"" << jsonEscape(g_activeMode) << "\","
-         << "\"currentUrl\":\"" << jsonEscape(g_currentUrl) << "\","
+      js << "{\"activeMode\":\"" << jsonEscape(st.first) << "\","
+         << "\"currentUrl\":\"" << jsonEscape(st.second) << "\","
          << "\"cloudUrl\":\"https://local-share-ten.vercel.app\","
          << "\"localUrl\":\"" << jsonEscape(getLocalUrl()) << "\","
          << "\"lanUrl\":\"" << jsonEscape(g_core->getLanUrl()) << "\","
@@ -133,16 +176,14 @@ static void handleWebMessage(const std::string& rawJson) {
           reply("{\"ok\":false,\"error\":\"No internet connection. Staying in Local LAN mode.\"}");
           return;
         }
-        g_activeMode = "cloud";
-        g_currentUrl = "https://local-share-ten.vercel.app";
+        setAppState("cloud", "https://local-share-ten.vercel.app");
         postNavigate(kCloudUrl);
         reply("{\"ok\":true,\"mode\":\"cloud\",\"url\":\"https://local-share-ten.vercel.app\"}");
         return;
       }
       if (mode == "local") {
         std::string lu = getLocalUrl();
-        g_activeMode = "local";
-        g_currentUrl = lu;
+        setAppState("local", lu);
         postNavigate(toWide(lu));
         reply("{\"ok\":true,\"mode\":\"local\",\"url\":\"" + jsonEscape(lu) + "\"}");
         return;
@@ -150,8 +191,7 @@ static void handleWebMessage(const std::string& rawJson) {
       if (mode == "custom") {
         std::string u = customUrl;
         if (u.rfind("http://", 0) != 0 && u.rfind("https://", 0) != 0) u = "http://" + u;
-        g_activeMode = "custom";
-        g_currentUrl = u;
+        setAppState("custom", u);
         postNavigate(toWide(u));
         reply("{\"ok\":true,\"mode\":\"custom\",\"url\":\"" + jsonEscape(u) + "\"}");
         return;
@@ -206,6 +246,24 @@ static const wchar_t* kBridgeInitScript = LR"JS(
 })();
 )JS";
 
+static void showTrayMenu(HWND hwnd) {
+  POINT pt{};
+  GetCursorPos(&pt);
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, ID_TRAY_OPEN, L"Open LocalShare");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, ID_TRAY_CLOUD, L"Switch to Cloud Online");
+  AppendMenuW(menu, MF_STRING, ID_TRAY_LOCAL, L"Switch to Local Offline LAN");
+  AppendMenuW(menu, MF_STRING, ID_TRAY_DOWNLOADS, L"Open Downloads\\LocalShare");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, ID_TRAY_QUIT, L"Quit LocalShare");
+  SetForegroundWindow(hwnd);
+  TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+  PostMessageW(hwnd, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   switch (msg) {
     case WM_SIZE:
@@ -227,7 +285,39 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
       delete js;
       return 0;
     }
+    case WM_APP_TRAY:
+      if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+      } else if (lParam == WM_RBUTTONUP) {
+        showTrayMenu(hwnd);
+      }
+      return 0;
+    case WM_COMMAND:
+      switch (LOWORD(wParam)) {
+        case ID_TRAY_OPEN:
+          ShowWindow(hwnd, SW_RESTORE);
+          SetForegroundWindow(hwnd);
+          return 0;
+        case ID_TRAY_CLOUD:
+          switchToCloudAsync();
+          return 0;
+        case ID_TRAY_LOCAL:
+          switchToLocal();
+          return 0;
+        case ID_TRAY_DOWNLOADS:
+          openNativePath(getDownloadsLocalShareDir().string(), false);
+          return 0;
+        case ID_TRAY_QUIT:
+          DestroyWindow(hwnd);
+          return 0;
+      }
+      return 0;
     case WM_DESTROY:
+      if (g_trayAdded) {
+        Shell_NotifyIconW(NIM_DELETE, &g_trayData);
+        g_trayAdded = false;
+      }
       PostQuitMessage(0);
       return 0;
     default:
@@ -252,24 +342,35 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   g_core = &core;
   core.start();
 
+  HICON appIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(101));
+
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = WndProc;
   wc.hInstance = hInstance;
-  wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(101));
-  wc.hIconSm = LoadIconW(hInstance, MAKEINTRESOURCEW(101));
+  wc.hIcon = appIcon;
+  wc.hIconSm = appIcon;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   wc.hbrBackground = CreateSolidBrush(RGB(9, 9, 11));
   wc.lpszClassName = L"LocalShareNativeWnd";
   RegisterClassExW(&wc);
 
   g_hwnd = CreateWindowExW(
-      0, L"LocalShareNativeWnd", L"LocalShare — Private Local Network File Sharing",
+      0, L"LocalShareNativeWnd", L"LocalShare",
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1200, 820,
       nullptr, nullptr, hInstance, nullptr);
 
   BOOL dark = TRUE;
   DwmSetWindowAttribute(g_hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+
+  g_trayData.cbSize = sizeof(g_trayData);
+  g_trayData.hWnd = g_hwnd;
+  g_trayData.uID = 101;
+  g_trayData.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  g_trayData.uCallbackMessage = WM_APP_TRAY;
+  g_trayData.hIcon = appIcon;
+  wcscpy_s(g_trayData.szTip, L"LocalShare");
+  g_trayAdded = Shell_NotifyIconW(NIM_ADD, &g_trayData) == TRUE;
 
   ShowWindow(g_hwnd, nCmdShow);
   UpdateWindow(g_hwnd);
@@ -289,14 +390,29 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                       g_controller->AddRef();
                       g_controller->get_CoreWebView2(&g_webview);
 
+                      ICoreWebView2Controller2* ctrl2 = nullptr;
+                      if (SUCCEEDED(g_controller->QueryInterface(IID_ICoreWebView2Controller2, reinterpret_cast<void**>(&ctrl2))) && ctrl2) {
+                        ctrl2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, 9, 9, 11});
+                        ctrl2->Release();
+                      }
+
                       RECT rc{};
                       GetClientRect(g_hwnd, &rc);
                       g_controller->put_Bounds(rc);
 
                       ICoreWebView2Settings* settings = nullptr;
                       if (SUCCEEDED(g_webview->get_Settings(&settings)) && settings) {
-                        settings->put_AreDefaultContextMenusEnabled(TRUE);
+                        settings->put_AreDefaultContextMenusEnabled(FALSE);
                         settings->put_AreDevToolsEnabled(FALSE);
+                        settings->put_IsStatusBarEnabled(FALSE);
+                        settings->put_IsZoomControlEnabled(FALSE);
+                        settings->put_IsBuiltInErrorPageEnabled(FALSE);
+
+                        ICoreWebView2Settings3* settings3 = nullptr;
+                        if (SUCCEEDED(settings->QueryInterface(IID_ICoreWebView2Settings3, reinterpret_cast<void**>(&settings3))) && settings3) {
+                          settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+                          settings3->Release();
+                        }
                         settings->Release();
                       }
 
@@ -348,29 +464,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                           makeCallback<ICoreWebView2NavigationCompletedEventHandler>(
                               [](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
                                 BOOL ok = FALSE;
-                                if (SUCCEEDED(args->get_IsSuccess(&ok)) && !ok && g_activeMode == "cloud") {
-                                  std::string lu = getLocalUrl();
-                                  g_activeMode = "local";
-                                  g_currentUrl = lu;
-                                  postNavigate(toWide(lu));
+                                if (SUCCEEDED(args->get_IsSuccess(&ok)) && !ok && getAppState().first == "cloud") {
+                                  switchToLocal();
                                 }
                                 return S_OK;
                               }),
                           &tok);
 
-                      std::thread([]() {
-                        if (checkCloudOnline(2800)) {
-                          g_activeMode = "cloud";
-                          g_currentUrl = "https://local-share-ten.vercel.app";
-                          postNavigate(kCloudUrl);
-                        } else {
-                          std::string lu = getLocalUrl();
-                          g_activeMode = "local";
-                          g_currentUrl = lu;
-                          postNavigate(toWide(lu));
-                        }
-                      }).detach();
-
+                      switchToCloudAsync();
                       return S_OK;
                     }));
             return S_OK;

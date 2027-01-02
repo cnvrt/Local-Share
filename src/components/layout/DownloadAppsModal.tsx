@@ -40,12 +40,13 @@ const OS_DOWNLOADS: OsDownloadItem[] = [
   },
   {
     name: 'Windows (64-bit)',
-    subtitle: 'Native C++ / WebView2 · ~1 MB · Cloud + Embedded Offline LAN',
+    subtitle: 'Native C++ / WebView2 · ~0.6 MB · Setup Installer or Portable',
     badge: 'Native',
     icon: Monitor,
     accent: 'from-blue-600 to-sky-500',
     links: [
-      { label: 'Download .exe', href: `${GITHUB_RELEASE_BASE}/LocalShare-Windows.exe` },
+      { label: 'Installer (.exe)', href: `${GITHUB_RELEASE_BASE}/LocalShare-Windows-Setup.exe` },
+      { label: 'Portable (.exe)', href: `${GITHUB_RELEASE_BASE}/LocalShare-Windows.exe` },
     ],
   },
   {
