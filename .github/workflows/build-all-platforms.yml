@@ -1,4 +1,4 @@
-name: Build All Platforms (Android, Windows, Linux, macOS, iOS)
+name: Build All Platforms (Native Android, Windows, Linux, macOS, iOS)
 
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Build Android APK
+      - name: Build Native Android APK (R8)
         working-directory: android
         run: |
           chmod +x gradlew
@@ -30,58 +30,48 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm --prefix desktop ci
-      - run: npm --prefix desktop run build:win
+      - name: Build Native Windows App (C++17 + WebView2)
+        run: powershell -ExecutionPolicy Bypass -File native/windows/build.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: LocalShare-Windows-EXE
-          path: desktop/release/LocalShare-Windows.exe
+          path: native/windows/release/LocalShare-Windows.exe
 
   build-linux:
     runs-on: ubuntu-latest
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm --prefix desktop ci
-      - run: npm --prefix desktop run build:linux
+      - name: Install GTK3 & WebKitGTK Dev Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev fuse
+      - name: Build Native Linux App (C++17 + WebKitGTK)
+        run: bash native/linux/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: LocalShare-Linux
           path: |
-            desktop/release/*.AppImage
-            desktop/release/*.deb
+            native/linux/release/*.AppImage
+            native/linux/release/*.deb
 
   build-apple:
     runs-on: macos-15-intel
     timeout-minutes: 30
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Build macOS DMG
-        run: |
-          npm ci
-          npm --prefix desktop ci
-          npm --prefix desktop run build:mac
+      - name: Build Native macOS App (Swift + WKWebView)
+        run: bash native/macos/build.sh
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate Xcode Project & Build Unsigned iOS App
+      - name: Generate Xcode Project & Build Unsigned iOS App (SwiftUI)
         working-directory: ios
         run: |
           xcodegen generate
@@ -91,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: LocalShare-macOS-DMG
-          path: desktop/release/*.dmg
+          path: native/macos/release/*.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: LocalShare-iOS-Source
@@ -127,6 +117,6 @@ jobs:
           else
             gh release create latest release-assets/* \
               --title "LocalShare Latest Downloads" \
-              --notes "Automated multi-platform builds for Android, Windows, Linux, macOS, and iOS." \
+              --notes "Pure native builds for Android (Kotlin), Windows (C++/WebView2), Linux (C++/WebKitGTK), macOS (Swift/WKWebView), and iOS (SwiftUI)." \
               --repo "${{ github.repository }}"
           fi

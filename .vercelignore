@@ -1,0 +1,15 @@
+android/
+ios/
+native/
+desktop/
+docs/
+scripts/
+data/
+.github/
+README.md
+LICENSE
+*.exe
+*.dmg
+*.AppImage
+*.deb
+*.zip

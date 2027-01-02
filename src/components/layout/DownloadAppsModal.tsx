@@ -29,8 +29,8 @@ interface OsDownloadItem {
 const OS_DOWNLOADS: OsDownloadItem[] = [
   {
     name: 'Android (APK)',
-    subtitle: 'Offline Direct Mesh + Cloud P2P + Hardware Walkie',
-    badge: 'v1.0.0',
+    subtitle: 'Native Kotlin · ~1.6 MB · Offline Direct Mesh + Cloud P2P + Walkie',
+    badge: 'Native',
     icon: Smartphone,
     accent: 'from-emerald-600 to-teal-500',
     links: [
@@ -40,8 +40,8 @@ const OS_DOWNLOADS: OsDownloadItem[] = [
   },
   {
     name: 'Windows (64-bit)',
-    subtitle: 'Portable .exe · Auto Cloud + Embedded LAN Host',
-    badge: 'Win 10/11',
+    subtitle: 'Native C++ / WebView2 · ~1 MB · Cloud + Embedded Offline LAN',
+    badge: 'Native',
     icon: Monitor,
     accent: 'from-blue-600 to-sky-500',
     links: [
@@ -50,8 +50,8 @@ const OS_DOWNLOADS: OsDownloadItem[] = [
   },
   {
     name: 'Linux (AppImage & .deb)',
-    subtitle: 'Ubuntu, Debian, Fedora, Arch desktop installer',
-    badge: 'x64',
+    subtitle: 'Native C++ / WebKitGTK · ~1 MB · Ubuntu, Debian, Fedora, Arch',
+    badge: 'Native',
     icon: Terminal,
     accent: 'from-amber-600 to-orange-500',
     links: [
@@ -61,8 +61,8 @@ const OS_DOWNLOADS: OsDownloadItem[] = [
   },
   {
     name: 'macOS (.dmg)',
-    subtitle: 'Apple Silicon & Intel Mac desktop app',
-    badge: 'macOS',
+    subtitle: 'Native Swift / WKWebView · ~1 MB · Apple Silicon & Intel',
+    badge: 'Native',
     icon: Laptop,
     accent: 'from-zinc-700 to-zinc-900',
     links: [

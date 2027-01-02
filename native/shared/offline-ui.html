@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalShare — Offline Native LAN</title>
+  <style>
+    :root {
+      --bg: #09090b;
+      --panel: #111115;
+      --card: #16161c;
+      --border: #27272a;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --blue: #2563eb;
+      --sky: #0ea5e9;
+      --green: #10b981;
+      --red: #ef4444;
+    }
+    html.light {
+      --bg: #f8fafc;
+      --panel: #ffffff;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; }
+    .sidebar { width: 256px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; position: fixed; inset: 0 auto 0 0; }
+    .brand { height: 64px; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--border); }
+    .brand-title { font-weight: 700; font-size: 14px; display: block; }
+    .brand-sub { font-size: 10px; color: var(--muted); display: block; }
+    .nav { flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 4px; }
+    .nav button { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; color: var(--muted); padding: 10px 14px; border-radius: 12px; font-size: 14px; font-weight: 500; cursor: pointer; text-align: left; }
+    .nav button.active { background: rgba(37,99,235,0.16); color: #60a5fa; font-weight: 600; }
+    .nav button:hover:not(.active) { background: rgba(255,255,255,0.04); color: var(--text); }
+    .sidebar-foot { padding: 16px; border-top: 1px solid var(--border); }
+    .device-box { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+    .main { flex: 1; margin-left: 256px; display: flex; flex-direction: column; min-height: 100vh; }
+    .topbar { height: 64px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 24px; position: sticky; top: 0; z-index: 20; }
+    .content { max-width: 1040px; width: 100%; margin: 0 auto; padding: 24px; flex: 1; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .btn { border: 0; border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer; background: linear-gradient(135deg, var(--blue), var(--sky)); color: #fff; display: inline-flex; align-items: center; gap: 6px; }
+    .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--text); }
+    .btn-green { background: var(--green); }
+    .btn-danger { background: var(--red); }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(16,185,129,0.14); color: #34d399; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 12px; }
+    .peer-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .hidden { display: none !important; }
+    input[type="text"] { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 14px; }
+    .dropzone { border: 2px dashed var(--border); border-radius: 16px; padding: 36px 20px; text-align: center; cursor: pointer; transition: border-color .15s; }
+    .dropzone:hover, .dropzone.drag { border-color: #3b82f6; background: rgba(37,99,235,0.06); }
+    .chat-box { height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; }
+    .msg { max-width: 75%; padding: 10px 14px; border-radius: 14px; font-size: 13px; line-height: 1.45; }
+    .msg.mine { align-self: flex-end; background: #059669; color: #fff; border-bottom-right-radius: 4px; }
+    .msg.theirs { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+    .modal { width: 100%; max-width: 460px; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 22px; }
+    .srv-opt { width: 100%; text-align: left; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; color: var(--text); cursor: pointer; margin-top: 10px; display: flex; align-items: center; justify-content: space-between; }
+    .srv-opt:hover { border-color: #3b82f6; }
+    .bottom-nav { display: none; }
+    @media (max-width: 768px) {
+      .sidebar { display: none; }
+      .main { margin-left: 0; padding-bottom: 68px; }
+      .bottom-nav { display: flex; position: fixed; bottom: 0; left: 0; right: 0; height: 60px; background: var(--panel); border-top: 1px solid var(--border); justify-content: space-around; align-items: center; z-index: 30; }
+      .bottom-nav button { border: 0; background: none; color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; }
+      .bottom-nav button.active { color: #60a5fa; }
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 64 64" fill="none">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#2563EB"/><stop offset="100%" stop-color="#0EA5E9"/></linearGradient></defs>
+        <rect width="64" height="64" rx="16" fill="url(#g)"/>
+        <circle cx="32" cy="32" r="20" stroke="white" stroke-opacity=".28" stroke-width="2.5"/>
+        <circle cx="32" cy="32" r="12" stroke="white" stroke-opacity=".58" stroke-width="2.5"/>
+        <path d="M32 22V42M32 22L25 29M32 22L39 29" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <span class="brand-title">LocalShare</span>
+        <span class="brand-sub">Native Offline LAN</span>
+      </div>
+    </div>
+    <nav class="nav" id="sidebarNav">
+      <button class="active" data-tab="home">Home</button>
+      <button data-tab="files">Files</button>
+      <button data-tab="chat">Chat</button>
+      <button data-tab="walkie">Walkie</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="device-box">
+        <div style="font-size:10px;text-transform:uppercase;color:var(--muted);letter-spacing:.06em">This Device</div>
+        <div id="selfNameSide" style="font-size:13px;font-weight:700;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">LocalShare</div>
+        <div style="margin-top:6px;font-size:12px;color:#34d399">● Offline Mesh Ready</div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div style="font-size:13px;color:var(--muted)">Zero-cloud Native LAN · No Internet Required</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn btn-outline" id="switchServerBtn">Switch Server</button>
+        <button class="btn btn-outline" id="themeBtn">Theme</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- HOME -->
+      <section id="tab-home">
+        <div class="card row">
+          <div>
+            <h2 id="welcomeName" style="margin:0 0 4px;font-size:22px">Welcome</h2>
+            <div id="lanUrlText" style="font-size:13px;color:var(--muted)">Scanning local network…</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="pill">Native LAN Active</span>
+            <button class="btn" onclick="switchTab('files')">Send Files</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <strong>Nearby Devices</strong>
+            <span id="peerCount" style="font-size:12px;color:var(--muted)">0 online</span>
+          </div>
+          <div id="peersGrid" class="grid">
+            <div style="color:var(--muted);font-size:13px;padding:18px 0">Waiting for phones or PCs on the same Wi-Fi / Router…</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <strong>Received Files</strong>
+            <span style="font-size:12px;color:var(--muted)">Saved to Downloads/LocalShare</span>
+          </div>
+          <div id="receivedList" style="margin-top:10px">
+            <div style="color:var(--muted);font-size:13px;padding:14px 0">No files received yet.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FILES -->
+      <section id="tab-files" class="hidden">
+        <div class="card">
+          <h3 style="margin:0 0 8px">Send Files Directly Over LAN</h3>
+          <p style="margin:0 0 14px;color:var(--muted);font-size:13px">Select one or more files and choose a target device.</p>
+          <input id="fileInput" type="file" multiple class="hidden" />
+          <div id="dropzone" class="dropzone" onclick="document.getElementById('fileInput').click()">
+            <div style="font-weight:700;font-size:15px">Click or Drop Files Here</div>
+            <div style="color:var(--muted);font-size:12px;margin-top:6px">Images, videos, APKs, ZIPs, PDFs — streamed over Wi-Fi / Ethernet</div>
+          </div>
+          <div id="selectedFilesBox" style="margin-top:12px;font-size:13px"></div>
+          <div style="margin-top:14px">
+            <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Target Device</label>
+            <select id="targetSelect" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text)"></select>
+          </div>
+          <div style="margin-top:14px" class="row">
+            <span id="sendStatus" style="font-size:13px;color:var(--muted)"></span>
+            <button id="sendBtn" class="btn">Send Files</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAT -->
+      <section id="tab-chat" class="hidden">
+        <div class="card">
+          <div class="row" style="margin-bottom:12px">
+            <div>
+              <strong>Nearby Offline Chat</strong>
+              <div style="font-size:12px;color:var(--muted)">Direct LAN messaging with nearby devices</div>
+            </div>
+            <span class="pill">Local Mesh</span>
+          </div>
+          <div id="chatBox" class="chat-box"></div>
+          <form id="chatForm" style="display:flex;gap:8px;margin-top:12px">
+            <input id="chatInput" type="text" placeholder="Type a message to nearby devices…" />
+            <button class="btn btn-green" type="submit">Send</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- WALKIE -->
+      <section id="tab-walkie" class="hidden">
+        <div class="card" style="text-align:center;padding:36px 20px">
+          <h3 style="margin:0 0 8px">Walkie-Talkie</h3>
+          <p style="color:var(--muted);font-size:13px;max-width:440px;margin:0 auto 18px">
+            Live WebRTC &amp; Cloud Walkie-Talkie is active when connected to Cloud Online mode. Switch to Cloud Online if internet is available.
+          </p>
+          <button class="btn" id="walkieSwitchBtn">Switch to Cloud Online</button>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="tab-settings" class="hidden">
+        <div class="card">
+          <h3 style="margin:0 0 6px">Device Name</h3>
+          <p style="margin:0 0 12px;color:var(--muted);font-size:13px">Visible to other phones and PCs on your local network.</p>
+          <div style="display:flex;gap:8px">
+            <input id="renameInput" type="text" maxlength="64" />
+            <button id="renameBtn" class="btn">Save</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <nav class="bottom-nav" id="mobileNav">
+    <button class="active" data-tab="home">Home</button>
+    <button data-tab="files">Files</button>
+    <button data-tab="chat">Chat</button>
+    <button data-tab="walkie">Walkie</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+
+  <!-- Switch Server Modal -->
+  <div id="serverModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="row">
+        <strong style="font-size:17px">Switch LocalShare Server</strong>
+        <button class="btn btn-outline" style="padding:5px 10px" onclick="closeModal()">Close</button>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin:6px 0 12px">Switch between Cloud Online and Native Offline LAN.</p>
+      <button class="srv-opt" onclick="doSwitch('cloud')">
+        <div>
+          <div style="font-weight:700;font-size:14px">Cloud Online (Default)</div>
+          <div style="font-size:12px;color:var(--muted)">local-share-ten.vercel.app · Global Chat &amp; WebRTC</div>
+        </div>
+        <span style="color:#60a5fa;font-size:12px;font-weight:700">Connect</span>
+      </button>
+      <button class="srv-opt" onclick="closeModal()">
+        <div>
+          <div style="font-weight:700;font-size:14px">Native Offline LAN (Active)</div>
+          <div id="modalLanUrl" style="font-size:12px;color:#34d399">Active on LAN</div>
+        </div>
+        <span style="color:#34d399;font-size:12px;font-weight:700">ACTIVE</span>
+      </button>
+      <div style="margin-top:14px;display:flex;gap:8px">
+        <input id="customUrlInput" type="text" placeholder="http://192.168.1.6:3456" />
+        <button class="btn" onclick="doSwitch('custom')">Go</button>
+      </div>
+      <div id="switchErr" style="color:#f87171;font-size:12px;margin-top:8px"></div>
+    </div>
+  </div>
+
+  <script>
+    let state = { peers: [], receivedFiles: [], chatMessages: [] };
+    let pickedFiles = [];
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function fmtBytes(b) {
+      if (!b || b <= 0) return '0 B';
+      const u = ['B','KB','MB','GB'];
+      const i = Math.min(3, Math.floor(Math.log(b) / Math.log(1024)));
+      return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + ' ' + u[i];
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('#sidebarNav button, #mobileNav button').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === tab);
+      });
+      ['home','files','chat','walkie','settings'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
+      });
+    }
+    document.querySelectorAll('#sidebarNav button, #mobileNav button').forEach(b => {
+      b.onclick = () => switchTab(b.dataset.tab);
+    });
+
+    document.getElementById('themeBtn').onclick = () => {
+      document.documentElement.classList.toggle('light');
+    };
+
+    function closeModal() { document.getElementById('serverModal').classList.add('hidden'); }
+    document.getElementById('switchServerBtn').onclick = () => {
+      document.getElementById('switchErr').textContent = '';
+      document.getElementById('serverModal').classList.remove('hidden');
+    };
+    document.getElementById('walkieSwitchBtn').onclick = () => doSwitch('cloud');
+
+    async function doSwitch(mode) {
+      const errEl = document.getElementById('switchErr');
+      if (!window.LocalShareDesktop?.switchServer) return;
+      const customUrl = document.getElementById('customUrlInput').value.trim();
+      const res = await window.LocalShareDesktop.switchServer({ mode, customUrl });
+      if (!res?.ok) {
+        errEl.textContent = res?.error || 'Could not connect. Check internet or URL.';
+      }
+    }
+
+    async function refreshState() {
+      try {
+        const res = await fetch('/api/local/state', { cache: 'no-store' });
+        if (!res.ok) return;
+        state = await res.json();
+        document.getElementById('selfNameSide').textContent = state.deviceName;
+        document.getElementById('welcomeName').textContent = 'Welcome, ' + state.deviceName;
+        document.getElementById('lanUrlText').textContent = 'LAN URL: ' + state.lanUrl;
+        document.getElementById('modalLanUrl').textContent = state.lanUrl;
+        if (document.activeElement !== document.getElementById('renameInput')) {
+          document.getElementById('renameInput').value = state.deviceName;
+        }
+        renderPeers();
+        renderReceived();
+        renderChat();
+      } catch {}
+    }
+
+    function renderPeers() {
+      const peers = state.peers || [];
+      document.getElementById('peerCount').textContent = peers.length + ' online';
+      const grid = document.getElementById('peersGrid');
+      const sel = document.getElementById('targetSelect');
+      const prevVal = sel.value;
+
+      if (!peers.length) {
+        grid.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:18px 0">Waiting for phones or PCs on the same Wi-Fi / Router…</div>';
+        sel.innerHTML = '<option value="">No nearby devices found</option>';
+        return;
+      }
+
+      grid.innerHTML = peers.map(p => `
+        <div class="peer-card">
+          <div>
+            <div style="font-weight:700;font-size:14px">${esc(p.name)}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(p.os)} · ${esc(p.ip)}:${p.httpPort}</div>
+          </div>
+          <button class="btn" onclick="quickTarget('${esc(p.id)}')">Send Files</button>
+        </div>
+      `).join('');
+
+      sel.innerHTML = peers.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.ip)})</option>`).join('');
+      if (prevVal && peers.some(p => p.id === prevVal)) sel.value = prevVal;
+    }
+
+    window.quickTarget = (id) => {
+      switchTab('files');
+      document.getElementById('targetSelect').value = id;
+    };
+
+    function renderReceived() {
+      const files = state.receivedFiles || [];
+      const box = document.getElementById('receivedList');
+      if (!files.length) {
+        box.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:14px 0">No files received yet.</div>';
+        return;
+      }
+      box.innerHTML = files.map(f => `
+        <div class="row" style="padding:10px 0;border-top:1px solid var(--border)">
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.savedName)}</div>
+            <div style="font-size:12px;color:var(--muted)">From ${esc(f.senderName)} · ${fmtBytes(f.fileSize)}</div>
+          </div>
+          <button class="btn btn-green" onclick="openNativeFile('${encodeURIComponent(f.savedPath)}')">Open</button>
+        </div>
+      `).join('');
+    }
+
+    window.openNativeFile = async (encPath) => {
+      await fetch('/api/local/open', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: decodeURIComponent(encPath) }),
+      });
+    };
+
+    function renderChat() {
+      const msgs = state.chatMessages || [];
+      const box = document.getElementById('chatBox');
+      if (!msgs.length) {
+        box.innerHTML = '<div style="margin:auto;color:var(--muted);font-size:13px">No offline messages yet. Say hi!</div>';
+        return;
+      }
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      box.innerHTML = msgs.map(m => `
+        <div class="msg ${m.mine ? 'mine' : 'theirs'}">
+          ${m.mine ? '' : `<div style="font-size:11px;font-weight:700;color:#60a5fa;margin-bottom:2px">${esc(m.senderName)}</div>`}
+          <div>${esc(m.text)}</div>
+        </div>
+      `).join('');
+      if (atBottom) box.scrollTop = box.scrollHeight;
+    }
+
+    document.getElementById('fileInput').onchange = (e) => {
+      pickedFiles = Array.from(e.target.files || []);
+      document.getElementById('selectedFilesBox').textContent = pickedFiles.length
+        ? pickedFiles.map(f => `${f.name} (${fmtBytes(f.size)})`).join(', ')
+        : '';
+    };
+
+    const dz = document.getElementById('dropzone');
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag'); };
+    dz.ondragleave = () => dz.classList.remove('drag');
+    dz.ondrop = (e) => {
+      e.preventDefault();
+      dz.classList.remove('drag');
+      pickedFiles = Array.from(e.dataTransfer.files || []);
+      document.getElementById('selectedFilesBox').textContent = pickedFiles.map(f => `${f.name} (${fmtBytes(f.size)})`).join(', ');
+    };
+
+    document.getElementById('sendBtn').onclick = async () => {
+      const targetId = document.getElementById('targetSelect').value;
+      const peer = (state.peers || []).find(p => p.id === targetId);
+      const st = document.getElementById('sendStatus');
+      if (!peer || !pickedFiles.length) {
+        st.textContent = 'Select files and an online device.';
+        return;
+      }
+      for (const file of pickedFiles) {
+        st.textContent = `Sending ${file.name}…`;
+        const qs = new URLSearchParams({
+          ip: peer.ip,
+          port: String(peer.httpPort),
+          name: file.name,
+          size: String(file.size),
+        });
+        const res = await fetch('/api/local/send?' + qs.toString(), { method: 'POST', body: file });
+        if (!res.ok) {
+          st.textContent = `Failed sending ${file.name}`;
+          return;
+        }
+      }
+      st.textContent = `Sent ${pickedFiles.length} file(s) to ${peer.name} ✓`;
+      pickedFiles = [];
+      document.getElementById('selectedFilesBox').textContent = '';
+    };
+
+    document.getElementById('chatForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('chatInput');
+      const text = inp.value.trim();
+      if (!text) return;
+      inp.value = '';
+      await fetch('/api/local/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      refreshState();
+    };
+
+    document.getElementById('renameBtn').onclick = async () => {
+      const name = document.getElementById('renameInput').value.trim();
+      if (!name) return;
+      await fetch('/api/local/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      refreshState();
+    };
+
+    refreshState();
+    setInterval(refreshState, 2000);
+  </script>
+</body>
+</html>
