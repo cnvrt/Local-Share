@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { Send, ShieldCheck, Wifi } from 'lucide-react';
+import { MessageCircle, Send, ShieldCheck, Wifi } from 'lucide-react';
 import type { PeerDevice } from '@/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -32,12 +32,12 @@ export function DeviceCard({
     >
       <Card
         onClick={selectable && onToggleSelect ? () => onToggleSelect(device.id) : undefined}
-        className={`group relative overflow-hidden p-4 transition-all ${
+        className={`group relative overflow-hidden p-4 transition-all duration-200 ${
           selectable ? 'cursor-pointer hover:border-blue-400 dark:hover:border-blue-500/60' : ''
         } ${
           selected
             ? 'border-blue-500 ring-2 ring-blue-500/20 dark:border-blue-400'
-            : 'hover:shadow-md'
+            : 'hover:-translate-y-0.5 hover:border-blue-400/50 hover:shadow-md dark:hover:border-blue-500/40'
         }`}
       >
         <div className="flex items-start justify-between gap-3">
@@ -100,12 +100,20 @@ export function DeviceCard({
               {selected ? 'Selected' : 'Select'}
             </span>
           ) : (
-            <Link href={`/transfers?to=${encodeURIComponent(device.id)}`}>
-              <Button size="sm" variant="secondary" className="h-8 gap-1.5">
-                <Send className="h-3.5 w-3.5" />
-                Send Files
-              </Button>
-            </Link>
+            <div className="flex items-center gap-1.5">
+              <Link href={`/chat?dm=${encodeURIComponent(device.id)}`}>
+                <Button size="sm" variant="ghost" className="h-8 px-2.5 gap-1.5">
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-500" />
+                  Chat
+                </Button>
+              </Link>
+              <Link href={`/transfers?to=${encodeURIComponent(device.id)}`}>
+                <Button size="sm" variant="secondary" className="h-8 gap-1.5">
+                  <Send className="h-3.5 w-3.5" />
+                  Send Files
+                </Button>
+              </Link>
+            </div>
           )}
         </div>
       </Card>

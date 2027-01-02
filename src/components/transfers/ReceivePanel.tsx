@@ -88,9 +88,14 @@ export function ReceivePanel() {
             ))}
           </div>
         ) : incomingOffers.length === 0 ? (
-          <p className="py-4 text-center text-sm text-slate-500 dark:text-zinc-400">
-            Ready to receive. Any incoming file requests from nearby devices will appear here.
-          </p>
+          <div className="py-6 text-center">
+            <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-500">
+              <Download className="h-4 w-4" />
+            </div>
+            <p className="text-sm text-slate-500 dark:text-zinc-400">
+              Ready to receive. Incoming file requests from nearby devices will appear here.
+            </p>
+          </div>
         ) : null}
       </CardContent>
     </Card>

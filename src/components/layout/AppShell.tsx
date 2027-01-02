@@ -38,6 +38,16 @@ const NAV_ITEMS = [
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
+function getPageTitle(pathname: string): string {
+  if (pathname === '/' || pathname === '/dashboard') return 'Dashboard';
+  if (pathname.startsWith('/transfers')) return 'File Transfer Studio';
+  if (pathname.startsWith('/chat')) return 'Chat';
+  if (pathname.startsWith('/walkie')) return 'Walkie-Talkie';
+  if (pathname.startsWith('/history')) return 'Transfer History';
+  if (pathname.startsWith('/settings')) return 'Settings';
+  return 'LocalShare';
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   useLocalShareEngine();
   const pathname = usePathname();
@@ -93,10 +103,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-sm font-medium transition-colors ${
                   active
-                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'
+                    ? 'border-blue-200/70 bg-blue-50/90 text-blue-700 shadow-2xs dark:border-blue-500/25 dark:bg-blue-500/15 dark:text-blue-300'
+                    : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'
                 }`}
               >
                 <span className="flex items-center gap-3">
@@ -122,10 +132,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setDownloadAppsModalOpen(true)}
-            className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
+            className="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-blue-500/40 dark:hover:bg-zinc-800 cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5 text-blue-500" />
-            Download Apps (All OS)
+            <span className="flex items-center gap-2">
+              <Download className="h-3.5 w-3.5 text-blue-500" />
+              Download Apps
+            </span>
+            <span className="rounded-md bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+              5 OS
+            </span>
           </button>
 
           <div className="rounded-xl bg-slate-50 p-3 dark:bg-zinc-900">
@@ -160,8 +175,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
           </div>
 
-          <div className="hidden md:flex items-center gap-2 text-sm text-slate-500 dark:text-zinc-400">
-            <span>Zero-cloud LAN file sharing</span>
+          <div className="hidden md:flex items-center gap-3">
+            <span className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              {getPageTitle(pathname)}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  connectionState === 'connected'
+                    ? 'bg-emerald-500'
+                    : connectionState === 'connecting'
+                    ? 'bg-amber-500 animate-pulse'
+                    : 'bg-red-500'
+                }`}
+              />
+              {serverMode === 'vercel-cloud' ? 'Cloud P2P · WebRTC' : 'Local LAN Host'}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -246,6 +275,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   : 'text-slate-500 dark:text-zinc-400'
               }`}
             >
+              {active ? (
+                <span className="absolute -top-2 h-0.5 w-8 rounded-full bg-blue-500" />
+              ) : null}
               <Icon className="h-5 w-5" />
               <span>{item.label}</span>
               {item.href === '/transfers' && activeTransferCount > 0 ? (

@@ -4,6 +4,7 @@ import * as React from 'react';
 import {
   Activity,
   AlertTriangle,
+  Check,
   Copy,
   QrCode,
   Users,
@@ -26,6 +27,7 @@ export function NetworkStatusBar() {
   const pushToast = useLocalShareStore((s) => s.pushToast);
 
   const [isLocalhostView, setIsLocalhostView] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
 
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -41,6 +43,8 @@ export function NetworkStatusBar() {
     if (!networkInfo?.activeLanUrl) return;
     try {
       await navigator.clipboard.writeText(networkInfo.activeLanUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
       pushToast({
         title: 'LAN Address Copied',
         description: `Open ${networkInfo.activeLanUrl} on any device on your Wi-Fi or Ethernet.`,
@@ -53,8 +57,8 @@ export function NetworkStatusBar() {
 
   return (
     <Card className="p-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span
               className={`h-2.5 w-2.5 rounded-full ${
@@ -89,7 +93,7 @@ export function NetworkStatusBar() {
           ) : null}
 
           {serverMode === 'vercel-cloud' ? (
-            <Badge variant="success">WebRTC P2P · Zero Cloud Upload</Badge>
+            <Badge variant="success">WebRTC P2P</Badge>
           ) : networkInfo?.mdnsStatus === 'active' ? (
             <Badge variant="success">mDNS Active</Badge>
           ) : null}
@@ -114,7 +118,11 @@ export function NetworkStatusBar() {
                 aria-label="Copy LAN URL"
                 className="ml-1 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
               >
-                <Copy className="h-3.5 w-3.5" />
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
               </button>
             </div>
           ) : null}

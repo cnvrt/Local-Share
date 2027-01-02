@@ -5,6 +5,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   ExternalLink,
+  History,
   Search,
   ShieldCheck,
   Trash2,
@@ -80,7 +81,9 @@ export default function HistoryPage() {
             Transfer History
           </h1>
           <p className="mt-0.5 text-sm text-slate-500 dark:text-zinc-400">
-            Persistent local SQLite log of sent and received files on this LAN host.
+            {serverMode === 'vercel-cloud'
+              ? 'Local browser history of sent and received files.'
+              : 'Persistent local SQLite log of sent and received files on this LAN host.'}
           </p>
         </div>
 
@@ -137,9 +140,14 @@ export default function HistoryPage() {
         {loading ? (
           <p className="p-8 text-center text-sm text-slate-500">Loading history…</p>
         ) : records.length === 0 ? (
-          <p className="p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
-            No transfer records found.
-          </p>
+          <div className="p-10 text-center">
+            <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400">
+              <History className="h-4 w-4" />
+            </div>
+            <p className="text-sm text-slate-500 dark:text-zinc-400">
+              No transfer records found.
+            </p>
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">

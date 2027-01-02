@@ -172,6 +172,16 @@ export function ChatView() {
     }
   }, [activeChatConvId, activeMessages, settings.deviceId, activeContext, setActiveChatConvId]);
 
+  // Select DM thread if ?dm=<deviceId> is provided in URL
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const dm = new URLSearchParams(window.location.search).get('dm');
+    if (dm) {
+      setActiveChatConvId(`dm:${dm}`);
+      setMobileShowThread(true);
+    }
+  }, [setActiveChatConvId]);
+
   // Auto-scroll to newest message
   React.useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -599,7 +609,7 @@ export function ChatView() {
         </header>
 
         {/* Messages Feed */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+        <div className="chat-canvas-bg flex-1 overflow-y-auto p-4 space-y-2.5">
           {activeContext.scope === 'global-room' && serverMode !== 'vercel-cloud' ? (
             <div className="mx-auto max-w-md rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-center text-xs text-amber-700 dark:text-amber-300">
               You are currently in <strong>Local LAN</strong> mode. Switch to{' '}
@@ -618,6 +628,22 @@ export function ChatView() {
               <p className="mt-1 max-w-xs text-xs text-slate-400">
                 Say hello! Messages appear in real time with delivery ticks and reply quotes.
               </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2 max-w-md">
+                {[
+                  '👋 Hello everyone!',
+                  '📁 Ready to share files',
+                  "🎙️ Let's hop on Walkie CH 1",
+                ].map((starter) => (
+                  <button
+                    key={starter}
+                    type="button"
+                    onClick={() => setDraft(starter)}
+                    className="rounded-full border border-slate-200 bg-white/90 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-emerald-400 hover:text-emerald-700 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-300 dark:hover:border-emerald-500/50 dark:hover:text-emerald-300 cursor-pointer"
+                  >
+                    {starter}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             activeMessages.map((msg, idx) => {
@@ -843,10 +869,10 @@ function ConvRow({
     <button
       type="button"
       onClick={onClick}
-      className={`w-full flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors cursor-pointer ${
+      className={`w-full flex items-center gap-3 rounded-xl border px-2.5 py-2.5 text-left transition-colors cursor-pointer ${
         active
-          ? 'bg-emerald-50 dark:bg-emerald-500/15'
-          : 'hover:bg-slate-100 dark:hover:bg-zinc-900'
+          ? 'border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/15'
+          : 'border-transparent hover:bg-slate-100 dark:hover:bg-zinc-900'
       }`}
     >
       {icon}

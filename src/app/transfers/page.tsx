@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { Send, Users, Zap } from 'lucide-react';
+import { ArrowLeftRight, Send, Users, Zap } from 'lucide-react';
 import type { TransportMode } from '@/types';
 import { sendFilesToDevices } from '@/hooks/useLocalShareEngine';
 import { useLocalShareStore } from '@/store/useLocalShareStore';
@@ -95,7 +95,9 @@ export default function TransfersPage() {
           File Transfer Studio
         </h1>
         <p className="mt-0.5 text-sm text-slate-500 dark:text-zinc-400">
-          Select files, pick one or multiple destination devices, and stream directly over your LAN.
+          {serverMode === 'vercel-cloud'
+            ? 'Select files, pick one or multiple devices, and transfer directly via encrypted WebRTC P2P.'
+            : 'Select files, pick one or multiple destination devices, and stream directly over your LAN.'}
         </p>
       </div>
 
@@ -216,9 +218,13 @@ export default function TransfersPage() {
                 <Send className="h-4 w-4" />
                 {sending
                   ? 'Sending Offer…'
-                  : `Send ${selectedFiles.length || ''} File${
+                  : selectedFiles.length === 0
+                  ? 'Select Files to Send'
+                  : selectedTargetIds.length === 0
+                  ? 'Select Destination Device'
+                  : `Send ${selectedFiles.length} File${
                       selectedFiles.length === 1 ? '' : 's'
-                    } to ${selectedTargetIds.length || ''} Device${
+                    } to ${selectedTargetIds.length} Device${
                       selectedTargetIds.length === 1 ? '' : 's'
                     }`}
               </Button>
@@ -233,9 +239,14 @@ export default function TransfersPage() {
           Transfer Progress ({transferList.length})
         </h2>
         {transferList.length === 0 ? (
-          <Card className="p-8 text-center text-sm text-slate-500 dark:text-zinc-400">
-            Active and completed transfers for this session will appear here with real-time
-            speed, ETA, and SHA-256 verification.
+          <Card className="p-8 text-center">
+            <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-500">
+              <ArrowLeftRight className="h-4 w-4" />
+            </div>
+            <p className="text-sm text-slate-500 dark:text-zinc-400">
+              Active and completed transfers for this session will appear here with real-time
+              speed, ETA, and SHA-256 verification.
+            </p>
           </Card>
         ) : (
           <div className="space-y-3">

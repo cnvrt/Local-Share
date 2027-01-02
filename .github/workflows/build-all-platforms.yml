@@ -82,13 +82,29 @@ jobs:
         working-directory: ios
         run: |
           xcodegen generate
-          xcodebuild -project LocalShare.xcodeproj -scheme LocalShare -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          xcodebuild -project LocalShare.xcodeproj \
+            -scheme LocalShare \
+            -sdk iphoneos \
+            -configuration Release \
+            CONFIGURATION_BUILD_DIR="$PWD/build-iphoneos" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+          test -d build-iphoneos/LocalShare.app
+          mkdir -p ipa-staging/Payload
+          cp -R build-iphoneos/LocalShare.app ipa-staging/Payload/
+          (cd ipa-staging && zip -r ../../LocalShare-iOS.ipa Payload)
+          ls -lh ../LocalShare-iOS.ipa
       - name: Package iOS Source Archive
-        run: zip -r LocalShare-iOS-Source.zip ios -x "ios/build/*"
+        run: zip -r LocalShare-iOS-Source.zip ios -x "ios/build*" -x "ios/ipa-staging*" -x "ios/LocalShare.xcodeproj/*"
       - uses: actions/upload-artifact@v4
         with:
           name: LocalShare-macOS-DMG
           path: native/macos/release/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalShare-iOS-IPA
+          path: LocalShare-iOS.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: LocalShare-iOS-Source
@@ -112,7 +128,7 @@ jobs:
             mv release-assets/app-debug.apk release-assets/LocalShare.apk
           fi
           if [ ! -f release-assets/LocalShare-iOS-Source.zip ]; then
-            zip -r release-assets/LocalShare-iOS-Source.zip ios -x "ios/build/*"
+            zip -r release-assets/LocalShare-iOS-Source.zip ios -x "ios/build*" -x "ios/ipa-staging*" -x "ios/LocalShare.xcodeproj/*"
           fi
           ls -lh release-assets
       - name: Publish to GitHub Release (latest)

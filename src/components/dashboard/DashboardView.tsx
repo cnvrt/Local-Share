@@ -9,6 +9,7 @@ import {
   Check,
   ExternalLink,
   History,
+  MessageCircle,
   Pencil,
   Radio,
   Send,
@@ -132,11 +133,17 @@ export function DashboardView() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link href="/transfers">
             <Button>
               <Send className="h-4 w-4" />
               Send Files
+            </Button>
+          </Link>
+          <Link href="/chat">
+            <Button variant="secondary">
+              <MessageCircle className="h-4 w-4 text-emerald-500" />
+              Chat
             </Button>
           </Link>
           <Link href="/walkie">
@@ -196,6 +203,9 @@ export function DashboardView() {
               </div>
             ) : (
               <div className="py-6 text-center">
+                <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-500">
+                  <Send className="h-4 w-4" />
+                </div>
                 <p className="text-sm text-slate-500 dark:text-zinc-400">
                   No active transfers in this session.
                 </p>
@@ -228,9 +238,14 @@ export function DashboardView() {
         </CardHeader>
         <CardContent>
           {recentHistory.length === 0 ? (
-            <p className="py-4 text-center text-sm text-slate-500 dark:text-zinc-400">
-              No completed transfers recorded yet.
-            </p>
+            <div className="py-6 text-center">
+              <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400">
+                <History className="h-4 w-4" />
+              </div>
+              <p className="text-sm text-slate-500 dark:text-zinc-400">
+                No completed transfers recorded yet.
+              </p>
+            </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-zinc-800/80">
               {recentHistory.map((item) => (

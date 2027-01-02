@@ -40,6 +40,7 @@ export default function SettingsPage() {
   const directoryName = useLocalShareStore((s) => s.directoryName);
   const setDirectoryHandle = useLocalShareStore((s) => s.setDirectoryHandle);
   const setQrModalOpen = useLocalShareStore((s) => s.setQrModalOpen);
+  const setDownloadAppsModalOpen = useLocalShareStore((s) => s.setDownloadAppsModalOpen);
   const pushToast = useLocalShareStore((s) => s.pushToast);
 
   const { theme, setTheme } = useTheme();
@@ -219,13 +220,13 @@ export default function SettingsPage() {
             <a href="/LocalShare.apk" download="LocalShare.apk">
               <Button size="sm" variant="outline">Android</Button>
             </a>
-            <a
-              href="https://github.com/cnvrt/Local-Share/releases"
-              target="_blank"
-              rel="noopener noreferrer"
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setDownloadAppsModalOpen(true)}
             >
-              <Button size="sm" variant="ghost">Desktop/iOS</Button>
-            </a>
+              All OS
+            </Button>
           </div>
         </Card>
 
@@ -553,7 +554,9 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent className="flex items-center justify-between">
           <p className="text-sm text-slate-600 dark:text-zinc-300">
-            Clear all recorded transfer history from the local SQLite database.
+            {serverMode === 'vercel-cloud'
+              ? 'Clear all recorded transfer history from local browser storage.'
+              : 'Clear all recorded transfer history from the local SQLite database.'}
           </p>
           <Button variant="destructive" size="sm" onClick={handleClearHistory}>
             <Trash2 className="h-3.5 w-3.5" />

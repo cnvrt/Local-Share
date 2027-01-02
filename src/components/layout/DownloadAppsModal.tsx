@@ -29,7 +29,7 @@ interface OsDownloadItem {
 const OS_DOWNLOADS: OsDownloadItem[] = [
   {
     name: 'Android (APK)',
-    subtitle: 'Native Kotlin · ~1.6 MB · Offline Direct Mesh + Cloud P2P + Walkie',
+    subtitle: 'Native Kotlin · ~1.6 MB · Offline Mesh + Cloud P2P + Walkie',
     badge: 'Native',
     icon: Smartphone,
     accent: 'from-emerald-600 to-teal-500',
@@ -40,7 +40,7 @@ const OS_DOWNLOADS: OsDownloadItem[] = [
   },
   {
     name: 'Windows (64-bit)',
-    subtitle: 'Native C++ / WebView2 · ~0.6 MB · Setup Installer or Portable',
+    subtitle: 'Native C++ / WebView2 · ~0.3 MB Setup / ~0.5 MB Portable',
     badge: 'Native',
     icon: Monitor,
     accent: 'from-blue-600 to-sky-500',
@@ -51,7 +51,7 @@ const OS_DOWNLOADS: OsDownloadItem[] = [
   },
   {
     name: 'Linux (AppImage & .deb)',
-    subtitle: 'Native C++ / WebKitGTK · ~1 MB · Ubuntu, Debian, Fedora, Arch',
+    subtitle: 'Native C++ / WebKitGTK · ~0.1 MB .deb / ~1 MB AppImage',
     badge: 'Native',
     icon: Terminal,
     accent: 'from-amber-600 to-orange-500',
@@ -62,7 +62,7 @@ const OS_DOWNLOADS: OsDownloadItem[] = [
   },
   {
     name: 'macOS (.dmg)',
-    subtitle: 'Native Swift / WKWebView · ~1 MB · Apple Silicon & Intel',
+    subtitle: 'Native Swift / WKWebView · ~0.4 MB · Universal .dmg',
     badge: 'Native',
     icon: Laptop,
     accent: 'from-zinc-700 to-zinc-900',
@@ -72,12 +72,13 @@ const OS_DOWNLOADS: OsDownloadItem[] = [
   },
   {
     name: 'iOS (iPhone & iPad)',
-    subtitle: 'Native SwiftUI Xcode project (or use Safari Add to Home Screen)',
+    subtitle: 'Native SwiftUI · Unsigned .ipa (Sideloadly/AltStore), Xcode Source, or Safari Web App',
     badge: 'SwiftUI',
     icon: Apple,
     accent: 'from-violet-600 to-purple-500',
     links: [
-      { label: 'iOS Source (.zip)', href: `${GITHUB_RELEASE_BASE}/LocalShare-iOS-Source.zip` },
+      { label: 'Download .ipa', href: `${GITHUB_RELEASE_BASE}/LocalShare-iOS.ipa` },
+      { label: 'Xcode Source', href: `${GITHUB_RELEASE_BASE}/LocalShare-iOS-Source.zip` },
     ],
   },
 ];
@@ -100,7 +101,7 @@ export function DownloadAppsModal() {
           return (
             <div
               key={item.name}
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200 p-3.5 dark:border-zinc-800"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200 p-3.5 transition-colors hover:border-slate-300 dark:border-zinc-800 dark:hover:border-zinc-700"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div
@@ -124,12 +125,16 @@ export function DownloadAppsModal() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                {item.links.map((link) => (
+                {item.links.map((link, idx) => (
                   <a
                     key={link.label}
                     href={link.href}
                     {...(link.download ? { download: true } : { target: '_blank', rel: 'noopener noreferrer' })}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      idx === 0
+                        ? 'bg-blue-600 text-white hover:bg-blue-700'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'
+                    }`}
                   >
                     <Download className="h-3.5 w-3.5" />
                     {link.label}

@@ -138,7 +138,7 @@ export function WalkieTalkieView() {
   const otherMembers = walkieMembers.filter((m) => m.id !== myId);
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="mx-auto max-w-3xl space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
@@ -222,7 +222,7 @@ export function WalkieTalkieView() {
                   onClick={() => joinWalkieChannel(ch)}
                   className={`rounded-xl py-2 text-xs font-semibold transition-all cursor-pointer ${
                     active
-                      ? 'bg-blue-600 text-white shadow-sm'
+                      ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700'
                   }`}
                 >
@@ -272,7 +272,11 @@ export function WalkieTalkieView() {
       </Card>
 
       {/* Main Push-to-Talk Console */}
-      <Card className="p-8 flex flex-col items-center text-center">
+      <Card className="relative overflow-hidden p-8 flex flex-col items-center text-center">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 left-1/2 h-56 w-80 -translate-x-1/2 rounded-full bg-blue-500/10 blur-3xl dark:bg-blue-500/15"
+        />
         <div className="mb-6 min-h-6">
           {walkieIsTalking ? (
             <Badge variant="danger" className="px-3 py-1 text-xs animate-pulse">
@@ -406,6 +410,10 @@ export function WalkieTalkieView() {
             />
           </div>
         </div>
+
+        <p className="mt-4 text-[11px] text-slate-400 dark:text-zinc-500">
+          Hold <kbd className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] dark:border-zinc-700 dark:bg-zinc-800">Space</kbd> on desktop · Volume Down on Android app
+        </p>
       </Card>
     </div>
   );
